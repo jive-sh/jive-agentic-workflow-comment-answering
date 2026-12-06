@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Comment answering: a comment left on an element of a workflow's diagram becomes a task. Decide says whether it is
+     for the agent; Mark seen puts 👀 on it; Answer drafts an answer or a plan; Check reply verifies the draft, sending it
+     back at most twice; Post reply posts it once and takes 👀 off. A person's approval of a plan ends at
+     approvalReceived until carrying out approved plans is built. jive:kind and jive:export bind each element to the
+     value src/index.ts exports. -->
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                  xmlns:jive="https://jive.sh/schema/workflow/1"
+                  id="commentAnsweringDefinitions" targetNamespace="https://jive.sh/workflows">
+  <bpmn:message id="commentMessage" name="a comment" />
+  <bpmn:process id="commentAnswering" name="Comment answering" isExecutable="true" jive:export="commentAnswering" jive:module="./src/comment-answering.ts">
+    <bpmn:startEvent id="commentArrives" name="a comment or reaction arrives" jive:kind="task" jive:schema="commentTask">
+      <bpmn:outgoing>toDecide</bpmn:outgoing>
+      <bpmn:messageEventDefinition messageRef="commentMessage" />
+    </bpmn:startEvent>
+
+    <bpmn:serviceTask id="decide" name="Decide" jive:kind="code" jive:export="decide">
+      <bpmn:incoming>toDecide</bpmn:incoming>
+      <bpmn:outgoing>fromDecide</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="decideEnds" name="for the agent?" jive:ends="decide">
+      <bpmn:incoming>fromDecide</bpmn:incoming>
+      <bpmn:outgoing>forAgent</bpmn:outgoing>
+      <bpmn:outgoing>notForAgent</bpmn:outgoing>
+      <bpmn:outgoing>approves</bpmn:outgoing>
+      <bpmn:outgoing>decideFails</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <bpmn:serviceTask id="markSeen" name="Mark seen" jive:kind="code" jive:export="markSeen">
+      <bpmn:incoming>forAgent</bpmn:incoming>
+      <bpmn:outgoing>fromMarkSeen</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="markSeenEnds" name="seen?" jive:ends="markSeen">
+      <bpmn:incoming>fromMarkSeen</bpmn:incoming>
+      <bpmn:outgoing>seen</bpmn:outgoing>
+      <bpmn:outgoing>markSeenFails</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <bpmn:exclusiveGateway id="draftJoin">
+      <bpmn:incoming>seen</bpmn:incoming>
+      <bpmn:incoming>again</bpmn:incoming>
+      <bpmn:outgoing>toAnswer</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="answer" name="Answer" jive:kind="agent" jive:export="answer">
+      <bpmn:incoming>toAnswer</bpmn:incoming>
+      <bpmn:outgoing>fromAnswer</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="answerEnds" name="drafted?" jive:ends="answer">
+      <bpmn:incoming>fromAnswer</bpmn:incoming>
+      <bpmn:outgoing>drafted</bpmn:outgoing>
+      <bpmn:outgoing>answerFails</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <bpmn:serviceTask id="checkReply" name="Check reply" jive:kind="code" jive:export="checkReply">
+      <bpmn:incoming>drafted</bpmn:incoming>
+      <bpmn:outgoing>fromCheckReply</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="checkReplyEnds" name="fit to post?" jive:ends="checkReply">
+      <bpmn:incoming>fromCheckReply</bpmn:incoming>
+      <bpmn:outgoing>ok</bpmn:outgoing>
+      <bpmn:outgoing>again</bpmn:outgoing>
+      <bpmn:outgoing>givenUp</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <bpmn:serviceTask id="postReply" name="Post reply" jive:kind="code" jive:export="postReply">
+      <bpmn:incoming>ok</bpmn:incoming>
+      <bpmn:outgoing>fromPostReply</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="postReplyEnds" name="posted as?" jive:ends="postReply">
+      <bpmn:incoming>fromPostReply</bpmn:incoming>
+      <bpmn:outgoing>answered</bpmn:outgoing>
+      <bpmn:outgoing>planned</bpmn:outgoing>
+      <bpmn:outgoing>postReplyFails</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <bpmn:endEvent id="endAnswered" name="answered" jive:end="answered"><bpmn:incoming>answered</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="endPlanned" name="planned" jive:end="planned"><bpmn:incoming>planned</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="endIgnored" name="not for the agent" jive:end="ignored"><bpmn:incoming>notForAgent</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="endApprovalReceived" name="plan approved" jive:end="approvalReceived"><bpmn:incoming>approves</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="endUnanswered" name="unanswered" jive:end="unanswered"><bpmn:incoming>givenUp</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="endFailed" name="failed" jive:end="failed">
+      <bpmn:incoming>decideFails</bpmn:incoming>
+      <bpmn:incoming>markSeenFails</bpmn:incoming>
+      <bpmn:incoming>answerFails</bpmn:incoming>
+      <bpmn:incoming>postReplyFails</bpmn:incoming>
+    </bpmn:endEvent>
+
+    <bpmn:sequenceFlow id="toDecide" sourceRef="commentArrives" targetRef="decide" />
+    <bpmn:sequenceFlow id="fromDecide" sourceRef="decide" targetRef="decideEnds" />
+    <bpmn:sequenceFlow id="forAgent" name="forAgent" sourceRef="decideEnds" targetRef="markSeen" />
+    <bpmn:sequenceFlow id="notForAgent" name="notForAgent" sourceRef="decideEnds" targetRef="endIgnored" />
+    <bpmn:sequenceFlow id="approves" name="approves" sourceRef="decideEnds" targetRef="endApprovalReceived" />
+    <bpmn:sequenceFlow id="decideFails" name="failed" sourceRef="decideEnds" targetRef="endFailed" />
+    <bpmn:sequenceFlow id="fromMarkSeen" sourceRef="markSeen" targetRef="markSeenEnds" />
+    <bpmn:sequenceFlow id="seen" name="seen" sourceRef="markSeenEnds" targetRef="draftJoin" />
+    <bpmn:sequenceFlow id="markSeenFails" name="failed" sourceRef="markSeenEnds" targetRef="endFailed" />
+    <bpmn:sequenceFlow id="toAnswer" sourceRef="draftJoin" targetRef="answer" />
+    <bpmn:sequenceFlow id="fromAnswer" sourceRef="answer" targetRef="answerEnds" />
+    <bpmn:sequenceFlow id="drafted" name="drafted" sourceRef="answerEnds" targetRef="checkReply" />
+    <bpmn:sequenceFlow id="answerFails" name="failed" sourceRef="answerEnds" targetRef="endFailed" />
+    <bpmn:sequenceFlow id="fromCheckReply" sourceRef="checkReply" targetRef="checkReplyEnds" />
+    <bpmn:sequenceFlow id="ok" name="ok" sourceRef="checkReplyEnds" targetRef="postReply" />
+    <bpmn:sequenceFlow id="again" name="again" sourceRef="checkReplyEnds" targetRef="draftJoin" />
+    <bpmn:sequenceFlow id="givenUp" name="givenUp" sourceRef="checkReplyEnds" targetRef="endUnanswered" />
+    <bpmn:sequenceFlow id="fromPostReply" sourceRef="postReply" targetRef="postReplyEnds" />
+    <bpmn:sequenceFlow id="answered" name="answered" sourceRef="postReplyEnds" targetRef="endAnswered" />
+    <bpmn:sequenceFlow id="planned" name="planned" sourceRef="postReplyEnds" targetRef="endPlanned" />
+    <bpmn:sequenceFlow id="postReplyFails" name="failed" sourceRef="postReplyEnds" targetRef="endFailed" />
+  </bpmn:process>
+</bpmn:definitions>
