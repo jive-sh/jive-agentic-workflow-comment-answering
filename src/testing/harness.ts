@@ -1,4 +1,4 @@
-import { AgentRunner, FileStore, type GraphLine, type LineEnd, type TaskFile, WorkflowComments } from "@jive-sh/workflow-platform"
+import { AgentRunner, FileStore, type GraphLine, type LineEnd, lineOutOfStep, type TaskFile, type Travelled, WorkflowComments } from "@jive-sh/workflow-platform"
 import { Effect, Layer, Option, Schema } from "effect"
 import { commentAnswering } from "../generated/commentAnswering"
 import type { CommentFields } from "../task"
@@ -112,8 +112,8 @@ class MemoryFiles implements FileStore.IFileStore {
 }
 
 /**
- * One task through the compiled workflow in memory: each step's own code runs on the fakes, and the workflow's lines
- * decide what comes next, as the platform does. `runTwice` runs a step's code twice in a row, as a run whose report was
+ * One task through the compiled workflow in memory: each step's own code runs on the fakes, and the platform's own
+ * `lineOutOfStep` decides what comes next from the workflow's lines, their limits included. `runTwice` runs a step's code twice in a row, as a run whose report was
  * lost is run again, to show it writes nothing twice.
  */
 export const runTask = async (input: {
@@ -135,6 +135,7 @@ export const runTask = async (input: {
   const trace: Array<string> = []
   const lines: ReadonlyArray<GraphLine> = commentAnswering.graph.lines
   let at: LineEnd = lines.find((line) => "event" in line.from)!.to
+  let travelled: Travelled = []
   for (let turn = 0; turn < 50 && "step" in at; turn++) {
     const name: string = at.step
     const step = commentAnswering.runnableSteps[name]!
@@ -154,9 +155,11 @@ export const runTask = async (input: {
       taskFiles = [...taskFiles.filter((one) => one.name !== file.name), written]
     }
     if (outcome.note !== undefined) notes.push({ workflow: "commentAnswering", step: name, note: outcome.note, at: turn })
-    const line = lines.find((one) => "step" in one.from && one.from.step === name && one.from.endState === outcome.endState)
-    if (line === undefined) throw new Error(`no line out of ${name} for ${outcome.endState}`)
-    at = line.to
+    const next = lineOutOfStep({ graph: commentAnswering.graph, step: name, endState: outcome.endState, travelled })
+    if (Option.isNone(next)) throw new Error(`no line out of ${name} for ${outcome.endState}`)
+    if (Option.isSome(next.value.limitReached)) notes.push({ workflow: "commentAnswering", step: name, note: `ended ${next.value.endState}: line ${next.value.limitReached.value.id} reached its limit`, at: turn })
+    travelled = [...next.value.travelled]
+    at = next.value.line.to
   }
   if (!("end" in at)) throw new Error("the task never ended")
   return { end: at.end, trace, fields, notes }

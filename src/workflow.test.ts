@@ -116,6 +116,7 @@ describe("Check reply, the verifier", () => {
     expect(done.end).toBe("unanswered")
     expect(agent.asked).toHaveLength(3)
     expect(comments.writes).toEqual([`react 👀 ${asked}`])
-    expect(done.notes.at(-1)!.note).toBe("gave up after 3 drafts: the text tags @clanker, which would hand the reply back to the agent")
+    expect(done.trace).toEqual(["decide", "markSeen", "answer", "checkReply", "answer", "checkReply", "answer", "checkReply"])
+    expect(done.notes.at(-1)!.note).toBe("ended givenUp: line step.checkReply.again>step.answer reached its limit")
   })
 })

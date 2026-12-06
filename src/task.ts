@@ -17,8 +17,6 @@ export const commentTask = TaskSchema.make({
     comment: Schema.String,
     /** What made the task: a new comment, or a person's reaction to one. */
     event: Schema.Literals(["comment", "reaction"]),
-    /** How many drafts Check reply has read for this comment; it gives up after `MOST_DRAFTS`. */
-    drafts: Schema.Finite.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
     /** What the checked draft is: an answer, or a plan that waits for approval. */
     replyKind: emptyUntilSet(Schema.Literals(["answer", "plan"])),
     /** The reply Post reply posted, by its id in the source. */

@@ -14,8 +14,6 @@ export const SEEN = "👀"
 export const APPROVE = "👍"
 /** The most a source's comment holds, the Jive app's 8000 characters, less room for the prefix and the plan heading. */
 export const MOST_REPLY_CHARACTERS = 7_980
-/** How many drafts the agent writes for one comment before Check reply gives up. */
-export const MOST_DRAFTS = 3
 
 type Comment = WorkflowComments.WorkflowComment
 

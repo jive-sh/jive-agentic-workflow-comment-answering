@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Comment answering: a comment left on an element of a workflow's diagram becomes a task. Decide says whether it is
      for the agent; Mark seen puts 👀 on it; Answer drafts an answer or a plan; Check reply verifies the draft, sending it
-     back at most twice; Post reply posts it once and takes 👀 off. A person's approval of a plan ends at
+     back on a line capped at two travels; Post reply posts it once and takes 👀 off. A person's approval of a plan ends at
      approvalReceived until carrying out approved plans is built. jive:kind and jive:export bind each element to the
      value src/index.ts exports. -->
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
@@ -100,7 +100,7 @@
     <bpmn:sequenceFlow id="answerFails" name="failed" sourceRef="answerEnds" targetRef="endFailed" />
     <bpmn:sequenceFlow id="fromCheckReply" sourceRef="checkReply" targetRef="checkReplyEnds" />
     <bpmn:sequenceFlow id="ok" name="ok" sourceRef="checkReplyEnds" targetRef="postReply" />
-    <bpmn:sequenceFlow id="again" name="again" sourceRef="checkReplyEnds" targetRef="draftJoin" />
+    <bpmn:sequenceFlow id="again" name="again" sourceRef="checkReplyEnds" targetRef="draftJoin" jive:limit="2" jive:giveUp="givenUp" />
     <bpmn:sequenceFlow id="givenUp" name="givenUp" sourceRef="checkReplyEnds" targetRef="endUnanswered" />
     <bpmn:sequenceFlow id="fromPostReply" sourceRef="postReply" targetRef="postReplyEnds" />
     <bpmn:sequenceFlow id="answered" name="answered" sourceRef="postReplyEnds" targetRef="endAnswered" />

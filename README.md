@@ -34,7 +34,7 @@ sequenceDiagram
     A-->>K: {"kind": "answer" | "plan", "text"}
     K->>W: complete Answer: drafted, reply.json
     K->>W: take Check reply
-    alt the draft is not fit to post (at most 3 drafts)
+    alt the draft is not fit to post (the line again is capped at 2 travels)
         K->>W: complete Check reply: again, with why
         Note over W,K: back to Answer, which reads why from the task's notes
     end
@@ -58,7 +58,7 @@ sequenceDiagram
 | Decide | code | Reads the comment and its conversation, and applies the rules below | `forAgent`, `notForAgent` (end `ignored`), `approves` (end `approvalReceived`) |
 | Mark seen | code | Puts the agent's 👀 on the comment | `seen` |
 | Answer | agent | Drafts an answer, or a plan for any change, from the comment, its conversation and the graph of the version it is on, into `reply.json` | `drafted` |
-| Check reply | code | The verifier: one JSON answer or plan, not empty, at most 7,980 characters, not starting with 🤖 or the plan heading, never tagging `@clanker`. Sends the draft back with why, at most 3 drafts in all | `ok`, `again`, `givenUp` (end `unanswered`) |
+| Check reply | code | The verifier: one JSON answer or plan, not empty, at most 7,980 characters, not starting with 🤖 or the plan heading, never tagging `@clanker`. Sends the draft back with why on `again`, a line the diagram caps at 2 travels (`jive:limit`), so the third failed draft ends `givenUp` | `ok`, `again`, `givenUp` (end `unanswered`) |
 | Post reply | code | Posts `🤖: <answer>` or `🤖: **Plan**` and the plan once, under the key `reply:<comment>`, then takes 👀 off | `answered`, `planned` |
 
 Each code and agent step except Check reply is tried three times, a minute apart, when its run fails (the server or
@@ -83,7 +83,8 @@ the agent's provider unreachable), then ends at `failed`.
 | The agent's 👀 | Mark seen puts it on; Post reply takes it off |
 | The agent's reply | Post reply |
 | The draft (`reply.json`) | Answer |
-| `drafts`, `replyKind` | Check reply |
+| `replyKind` | Check reply |
+| How often a task travelled `again` | The platform, on the task's flow |
 | `posted` | Post reply |
 
 ## Not built yet
