@@ -7,7 +7,8 @@ const emptyUntilSet = <S extends Schema.Top>(schema: S) => Schema.NullOr(schema)
 /**
  * One comment to answer. The task carries only references: where the comment is (`source`), which comment, and what
  * happened to it (a new comment, or a reaction to one). Its words, its conversation and what it is on are read from the
- * source by each step, so the source stays their one owner. The agent's draft is the file `reply.json`.
+ * source by each step, so the source stays their one owner. The agent's draft is the file `reply.json`, and its report of
+ * approved work `work.json`.
  */
 export const commentTask = TaskSchema.make({
   fields: Schema.Struct({
@@ -21,8 +22,16 @@ export const commentTask = TaskSchema.make({
     replyKind: emptyUntilSet(Schema.Literals(["answer", "plan"])),
     /** The reply Post reply posted, by its id in the source. */
     posted: emptyUntilSet(Schema.String),
+    /** The agent's plan this comment or reaction approves, as Decide found it. */
+    plan: emptyUntilSet(Schema.String),
+    /** The acknowledgement Acknowledge posted for that plan, which Report outcome edits. */
+    acknowledgement: emptyUntilSet(Schema.String),
+    /** Whether Check work passed the agent's report of the work, or gave up on it. */
+    workResult: emptyUntilSet(Schema.Literals(["done", "failed"])),
+    /** Why Check work last sent the report back, which Report outcome says when the work stopped. */
+    workProblems: emptyUntilSet(Schema.String),
   }),
-  files: ["reply.json"],
+  files: ["reply.json", "work.json"],
 })
 
 export type CommentFields = typeof commentTask.fields.Type

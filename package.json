@@ -2,7 +2,7 @@
   "$schema": "./package.schema.json",
   "name": "jive-agentic-workflow-comment-answering",
   "description": "The comment answering workflow: a comment left on a workflow diagram element becomes a task; the agent answers it or posts a plan, and the reply is posted once.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "license": "MIT",
   "type": "module",
   "scripts": {

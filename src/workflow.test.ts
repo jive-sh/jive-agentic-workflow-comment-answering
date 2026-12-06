@@ -1,5 +1,6 @@
 /** One comment through the whole workflow, on fakes of the services its steps declare. */
 import { describe, expect, test } from "bun:test"
+import { Effect } from "effect"
 import { FakeComments, runTask, ScriptedAgent } from "./testing/harness"
 
 const ALEX = { kind: "person", account: "alex" } as const
@@ -68,26 +69,90 @@ describe("what is not for the agent", () => {
   })
 })
 
-describe("approving a plan", () => {
+describe("an approved plan", () => {
+  const CLANKER = { kind: "agent", agent: "clanker", workflow: "commentAnswering", run: "r" } as const
   const withPlan = () => {
     const comments = new FakeComments()
     const root = comments.add({ author: ALEX, text: "Cap Judge at two rounds." })
-    const plan = comments.add({ author: { kind: "agent", agent: "clanker", workflow: "commentAnswering", run: "r" }, text: "🤖: **Plan**\n\n1. Cap it.", conversation: root })
+    const plan = comments.add({ author: CLANKER, text: "🤖: **Plan**\n\n1. Cap it.", conversation: root })
     return { comments, root, plan }
   }
+  const reportJson = (summary: string, link: string) => JSON.stringify({ summary, link })
+  const DONE = reportJson("Capped Judge at two rounds.", "https://github.com/jive-sh/x/pull/3")
 
-  test('a person\'s "yes" after a plan approves it', async () => {
+  test('a person\'s "yes" is acknowledged once, the plan carried out, and the acknowledgement edited into "Done in"', async () => {
     const { comments, root } = withPlan()
     const yes = comments.add({ author: ALEX, text: "@clanker Yes.", conversation: root })
-    const done = await runTask({ comments, agent: new ScriptedAgent([]), fields: { source: "workflow-diagram", comment: yes, event: "comment" } })
-    expect(done.end).toBe("approvalReceived")
-    expect(done.notes.at(-1)!.note).toBe("approves the plan c2")
+    const agent = new ScriptedAgent([DONE])
+    const done = await runTask({ comments, agent, fields: { source: "workflow-diagram", comment: yes, event: "comment" } })
+    expect(done.trace).toEqual(["decide", "acknowledge", "work", "checkWork", "reportOutcome"])
+    expect(done.end).toBe("done")
+    expect(done.fields).toMatchObject({ plan: "c2", acknowledgement: "c4", workResult: "done" })
+    expect(comments.writes).toEqual(["reply c4", "edit c4"])
+    expect(comments.find("c4").text).toBe("🤖: Done in https://github.com/jive-sh/x/pull/3\n\nCapped Judge at two rounds.")
+    // The agent works in its working folder, told to carry out exactly the plan it is pointed to.
+    expect(agent.asked[0]!.tools).toEqual({ kind: "working", folder: ".", maxTurns: 50, mayWrite: ["**"] })
+    expect(agent.asked[0]!.prompt).toContain("The approved plan is [c2]. Carry it out.")
   })
 
-  test("a person's 👍 on the plan approves it", async () => {
+  test("a person's 👍 on the plan approves it too", async () => {
     const { comments, plan } = withPlan()
+    comments.personReacts({ comment: plan, emoji: "👍🏽" })
+    const done = await runTask({ comments, agent: new ScriptedAgent([DONE]), fields: { source: "workflow-diagram", comment: plan, event: "reaction" } })
+    expect(done.end).toBe("done")
+  })
+
+  test("a second approval of a plan already taken up is not for the agent", async () => {
+    const { comments, root, plan } = withPlan()
+    const yes = comments.add({ author: ALEX, text: "yes", conversation: root })
+    await runTask({ comments, agent: new ScriptedAgent([DONE]), fields: { source: "workflow-diagram", comment: yes, event: "comment" } })
     comments.personReacts({ comment: plan, emoji: "👍" })
-    expect((await runTask({ comments, agent: new ScriptedAgent([]), fields: { source: "workflow-diagram", comment: plan, event: "reaction" } })).end).toBe("approvalReceived")
+    const agent = new ScriptedAgent([DONE])
+    const again = await runTask({ comments, agent, fields: { source: "workflow-diagram", comment: plan, event: "reaction" } })
+    expect(again.end).toBe("ignored")
+    expect(agent.asked).toHaveLength(0)
+    expect(comments.writes.filter((write) => write.startsWith("reply"))).toHaveLength(1)
+  })
+
+  test("an approval that meets another task's acknowledgement in Acknowledge ends there, posting nothing more", async () => {
+    const { comments, root, plan } = withPlan()
+    const yes = comments.add({ author: ALEX, text: "yes", conversation: root })
+    let other = ""
+    const agent = new ScriptedAgent([DONE])
+    const done = await runTask({
+      comments,
+      agent,
+      fields: { source: "workflow-diagram", comment: yes, event: "comment" },
+      // Another approval's task acknowledges the plan after this one's Decide.
+      beforeStep: (step) => {
+        if (step === "acknowledge") other = Effect.runSync(Effect.gen(() => comments.reply({ conversation: root, agent: "clanker", text: "🤖: Plan is approved, working on it...", key: `ack:${plan}` }))).comment
+      },
+      get otherTasks() {
+        return [{ taskId: "task-other", workflow: "commentAnswering", fields: { plan, acknowledgement: other }, files: [], notes: [], at: { step: "work" } }]
+      },
+    })
+    expect(done.end).toBe("alreadyApproved")
+    expect(agent.asked).toHaveLength(0)
+    expect(comments.writes).toEqual([`reply ${other}`])
+  })
+
+  test("an acknowledgement posted by a run whose report was lost is this task's own, and the work goes on", async () => {
+    const { comments, root } = withPlan()
+    const yes = comments.add({ author: ALEX, text: "yes", conversation: root })
+    const done = await runTask({ comments, agent: new ScriptedAgent([DONE]), fields: { source: "workflow-diagram", comment: yes, event: "comment" }, runTwice: "acknowledge" })
+    expect(done.end).toBe("done")
+    expect(comments.writes).toEqual(["reply c4", "edit c4"])
+  })
+
+  test("a report that fails Check work three times stops the work, and the acknowledgement says why", async () => {
+    const { comments, root } = withPlan()
+    const yes = comments.add({ author: ALEX, text: "yes", conversation: root })
+    const agent = new ScriptedAgent([reportJson("Did it.", "not a link")])
+    const done = await runTask({ comments, agent, fields: { source: "workflow-diagram", comment: yes, event: "comment" } })
+    expect(done.trace).toEqual(["decide", "acknowledge", "work", "checkWork", "work", "checkWork", "work", "checkWork", "reportOutcome"])
+    expect(done.end).toBe("workStopped")
+    expect(agent.asked[1]!.prompt).toContain("Your earlier reports were sent back:\n- the link is not one https address")
+    expect(comments.find("c4").text).toBe("🤖: I couldn't carry out the plan: the link is not one https address where a person sees the work")
   })
 
   test('a "yes" with no plan before it is a comment for the agent', async () => {

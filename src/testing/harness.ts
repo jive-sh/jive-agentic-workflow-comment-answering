@@ -1,4 +1,4 @@
-import { AgentRunner, FileStore, type GraphLine, type LineEnd, lineOutOfStep, type TaskFile, type Travelled, WorkflowComments } from "@jive-sh/workflow-platform"
+import { AgentRunner, FileStore, type GraphLine, type LineEnd, lineOutOfStep, type TaskFile, Tasks, type Travelled, WorkflowComments } from "@jive-sh/workflow-platform"
 import { Effect, Layer, Option, Schema } from "effect"
 import { commentAnswering } from "../generated/commentAnswering"
 import type { CommentFields } from "../task"
@@ -121,12 +121,22 @@ export const runTask = async (input: {
   readonly agent: ScriptedAgent
   readonly fields: Pick<CommentFields, "source" | "comment" | "event">
   readonly runTwice?: string
+  /** Other tasks of the workflow, as `Tasks.find` reads them: each matched by every field its `where` names. */
+  readonly otherTasks?: ReadonlyArray<Tasks.FoundTask>
+  /** Runs before a step's code, as another task acting in between would. */
+  readonly beforeStep?: (step: string) => void
 }) => {
   const files = new MemoryFiles()
   const layer = Layer.mergeAll(
     Layer.succeed(WorkflowComments.WorkflowComments, input.comments),
     Layer.succeed(AgentRunner.AgentRunner, input.agent),
     Layer.succeed(FileStore.FileStore, files),
+    Layer.succeed(Tasks.Tasks, {
+      *find(query) {
+        const where = Object.entries(query.where ?? {})
+        return (input.otherTasks ?? []).filter((one) => where.every(([key, value]) => (one.fields as Record<string, unknown>)[key] === value)).slice(0, query.limit)
+      },
+    }),
   )
   const decodeFields = Schema.decodeUnknownSync(commentAnswering.task.fields)
   let fields = decodeFields(input.fields)
@@ -140,6 +150,7 @@ export const runTask = async (input: {
     const name: string = at.step
     const step = commentAnswering.runnableSteps[name]!
     trace.push(name)
+    input.beforeStep?.(name)
     const run = (): Promise<{ endState: string; fields?: Partial<CommentFields>; files?: ReadonlyArray<{ name: string; bytes: Uint8Array }>; note?: string }> =>
       Effect.runPromise(
         Effect.provide(

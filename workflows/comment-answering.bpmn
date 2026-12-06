@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Comment answering: a comment left on an element of a workflow's diagram becomes a task. Decide says whether it is
      for the agent; Mark seen puts 👀 on it; Answer drafts an answer or a plan; Check reply verifies the draft, sending it
-     back on a line capped at two travels; Post reply posts it once and takes 👀 off. A person's approval of a plan ends at
-     approvalReceived until carrying out approved plans is built. jive:kind and jive:export bind each element to the
+     back on a line capped at two travels; Post reply posts it once and takes 👀 off. A person's approval of a plan is
+     acknowledged once per plan; Work carries the plan out; Check work verifies its report, sending it back on a line
+     capped at two travels; Report outcome edits the acknowledgement into "Done in" and a link, or why it stopped. jive:kind and jive:export bind each element to the
      value src/index.ts exports. -->
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
                   xmlns:jive="https://jive.sh/schema/workflow/1"
@@ -76,20 +77,74 @@
     <bpmn:endEvent id="endAnswered" name="answered" jive:end="answered"><bpmn:incoming>answered</bpmn:incoming></bpmn:endEvent>
     <bpmn:endEvent id="endPlanned" name="planned" jive:end="planned"><bpmn:incoming>planned</bpmn:incoming></bpmn:endEvent>
     <bpmn:endEvent id="endIgnored" name="not for the agent" jive:end="ignored"><bpmn:incoming>notForAgent</bpmn:incoming></bpmn:endEvent>
-    <bpmn:endEvent id="endApprovalReceived" name="plan approved" jive:end="approvalReceived"><bpmn:incoming>approves</bpmn:incoming></bpmn:endEvent>
+    <bpmn:serviceTask id="acknowledge" name="Acknowledge" jive:kind="code" jive:export="acknowledge">
+      <bpmn:incoming>approves</bpmn:incoming>
+      <bpmn:outgoing>fromAcknowledge</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="acknowledgeEnds" name="taken up here?" jive:ends="acknowledge">
+      <bpmn:incoming>fromAcknowledge</bpmn:incoming>
+      <bpmn:outgoing>acknowledged</bpmn:outgoing>
+      <bpmn:outgoing>alreadyApproved</bpmn:outgoing>
+      <bpmn:outgoing>acknowledgeFails</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <bpmn:exclusiveGateway id="workJoin">
+      <bpmn:incoming>acknowledged</bpmn:incoming>
+      <bpmn:incoming>workAgain</bpmn:incoming>
+      <bpmn:outgoing>toWork</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="work" name="Work" jive:kind="agent" jive:export="work">
+      <bpmn:incoming>toWork</bpmn:incoming>
+      <bpmn:outgoing>fromWork</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="workEnds" name="worked?" jive:ends="work">
+      <bpmn:incoming>fromWork</bpmn:incoming>
+      <bpmn:outgoing>worked</bpmn:outgoing>
+      <bpmn:outgoing>workFails</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <bpmn:serviceTask id="checkWork" name="Check work" jive:kind="code" jive:export="checkWork">
+      <bpmn:incoming>worked</bpmn:incoming>
+      <bpmn:outgoing>fromCheckWork</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="checkWorkEnds" name="report fit?" jive:ends="checkWork">
+      <bpmn:incoming>fromCheckWork</bpmn:incoming>
+      <bpmn:outgoing>workOk</bpmn:outgoing>
+      <bpmn:outgoing>workAgain</bpmn:outgoing>
+      <bpmn:outgoing>workGivenUp</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <bpmn:serviceTask id="reportOutcome" name="Report outcome" jive:kind="code" jive:export="reportOutcome">
+      <bpmn:incoming>workOk</bpmn:incoming>
+      <bpmn:incoming>workGivenUp</bpmn:incoming>
+      <bpmn:outgoing>fromReportOutcome</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="reportOutcomeEnds" name="done?" jive:ends="reportOutcome">
+      <bpmn:incoming>fromReportOutcome</bpmn:incoming>
+      <bpmn:outgoing>done</bpmn:outgoing>
+      <bpmn:outgoing>stopped</bpmn:outgoing>
+      <bpmn:outgoing>reportOutcomeFails</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <bpmn:endEvent id="endDone" name="done" jive:end="done"><bpmn:incoming>done</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="endWorkStopped" name="work stopped" jive:end="workStopped"><bpmn:incoming>stopped</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="endAlreadyApproved" name="already approved" jive:end="alreadyApproved"><bpmn:incoming>alreadyApproved</bpmn:incoming></bpmn:endEvent>
     <bpmn:endEvent id="endUnanswered" name="unanswered" jive:end="unanswered"><bpmn:incoming>givenUp</bpmn:incoming></bpmn:endEvent>
     <bpmn:endEvent id="endFailed" name="failed" jive:end="failed">
       <bpmn:incoming>decideFails</bpmn:incoming>
       <bpmn:incoming>markSeenFails</bpmn:incoming>
       <bpmn:incoming>answerFails</bpmn:incoming>
       <bpmn:incoming>postReplyFails</bpmn:incoming>
+      <bpmn:incoming>acknowledgeFails</bpmn:incoming>
+      <bpmn:incoming>workFails</bpmn:incoming>
+      <bpmn:incoming>reportOutcomeFails</bpmn:incoming>
     </bpmn:endEvent>
 
     <bpmn:sequenceFlow id="toDecide" sourceRef="commentArrives" targetRef="decide" />
     <bpmn:sequenceFlow id="fromDecide" sourceRef="decide" targetRef="decideEnds" />
     <bpmn:sequenceFlow id="forAgent" name="forAgent" sourceRef="decideEnds" targetRef="markSeen" />
     <bpmn:sequenceFlow id="notForAgent" name="notForAgent" sourceRef="decideEnds" targetRef="endIgnored" />
-    <bpmn:sequenceFlow id="approves" name="approves" sourceRef="decideEnds" targetRef="endApprovalReceived" />
+    <bpmn:sequenceFlow id="approves" name="approves" sourceRef="decideEnds" targetRef="acknowledge" />
     <bpmn:sequenceFlow id="decideFails" name="failed" sourceRef="decideEnds" targetRef="endFailed" />
     <bpmn:sequenceFlow id="fromMarkSeen" sourceRef="markSeen" targetRef="markSeenEnds" />
     <bpmn:sequenceFlow id="seen" name="seen" sourceRef="markSeenEnds" targetRef="draftJoin" />
@@ -106,5 +161,21 @@
     <bpmn:sequenceFlow id="answered" name="answered" sourceRef="postReplyEnds" targetRef="endAnswered" />
     <bpmn:sequenceFlow id="planned" name="planned" sourceRef="postReplyEnds" targetRef="endPlanned" />
     <bpmn:sequenceFlow id="postReplyFails" name="failed" sourceRef="postReplyEnds" targetRef="endFailed" />
+    <bpmn:sequenceFlow id="fromAcknowledge" sourceRef="acknowledge" targetRef="acknowledgeEnds" />
+    <bpmn:sequenceFlow id="acknowledged" name="acknowledged" sourceRef="acknowledgeEnds" targetRef="workJoin" />
+    <bpmn:sequenceFlow id="alreadyApproved" name="alreadyApproved" sourceRef="acknowledgeEnds" targetRef="endAlreadyApproved" />
+    <bpmn:sequenceFlow id="acknowledgeFails" name="failed" sourceRef="acknowledgeEnds" targetRef="endFailed" />
+    <bpmn:sequenceFlow id="toWork" sourceRef="workJoin" targetRef="work" />
+    <bpmn:sequenceFlow id="fromWork" sourceRef="work" targetRef="workEnds" />
+    <bpmn:sequenceFlow id="worked" name="worked" sourceRef="workEnds" targetRef="checkWork" />
+    <bpmn:sequenceFlow id="workFails" name="failed" sourceRef="workEnds" targetRef="endFailed" />
+    <bpmn:sequenceFlow id="fromCheckWork" sourceRef="checkWork" targetRef="checkWorkEnds" />
+    <bpmn:sequenceFlow id="workOk" name="ok" sourceRef="checkWorkEnds" targetRef="reportOutcome" />
+    <bpmn:sequenceFlow id="workAgain" name="again" sourceRef="checkWorkEnds" targetRef="workJoin" jive:limit="2" jive:giveUp="givenUp" />
+    <bpmn:sequenceFlow id="workGivenUp" name="givenUp" sourceRef="checkWorkEnds" targetRef="reportOutcome" />
+    <bpmn:sequenceFlow id="fromReportOutcome" sourceRef="reportOutcome" targetRef="reportOutcomeEnds" />
+    <bpmn:sequenceFlow id="done" name="done" sourceRef="reportOutcomeEnds" targetRef="endDone" />
+    <bpmn:sequenceFlow id="stopped" name="stopped" sourceRef="reportOutcomeEnds" targetRef="endWorkStopped" />
+    <bpmn:sequenceFlow id="reportOutcomeFails" name="failed" sourceRef="reportOutcomeEnds" targetRef="endFailed" />
   </bpmn:process>
 </bpmn:definitions>

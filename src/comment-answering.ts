@@ -7,6 +7,6 @@ import { commentTask } from "./task"
  */
 export const commentAnswering = {
   task: commentTask,
-  endStates: ["answered", "planned", "ignored", "approvalReceived", "unanswered", "failed"],
+  endStates: ["answered", "planned", "ignored", "done", "workStopped", "alreadyApproved", "unanswered", "failed"],
   budgets: { agents: 1, cpu: 1 },
 } as const

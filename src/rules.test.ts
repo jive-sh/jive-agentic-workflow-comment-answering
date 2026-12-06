@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { draftProblems, replyText, saysYes, tagsAgent } from "./rules"
+import { alreadyTakenUp, draftProblems, outcomeText, replyText, saysYes, tagsAgent, workReportProblems } from "./rules"
 
 describe("tagsAgent", () => {
   test.each([
@@ -42,5 +42,34 @@ describe("drafts", () => {
     { name: "the plan heading written by the agent", text: "**Plan** 1.", problem: "the text starts with **Plan**, which the workflow adds to a plan itself" },
   ])("$name is sent back", ({ text, problem }) => {
     expect(draftProblems({ kind: "answer", text })).toEqual([problem])
+  })
+})
+
+describe("approved work", () => {
+  const agentPost = (id: string, text: string) => ({ id, author: { kind: "agent" as const, agent: "clanker", workflow: "commentAnswering", run: "r" }, text, createdAt: 1, reactions: [] })
+  const person = (id: string, text: string) => ({ id, author: { kind: "person" as const, account: "alex" }, text, createdAt: 1, reactions: [] })
+
+  test.each([
+    { name: "no acknowledgement after the plan", after: [person("c3", "yes")], takenUp: false },
+    { name: "the acknowledgement as posted", after: [agentPost("c3", "🤖: Plan is approved, working on it...")], takenUp: true },
+    { name: "the acknowledgement edited into Done in", after: [agentPost("c3", "🤖: Done in https://x\n\nDid it.")], takenUp: true },
+    { name: "the acknowledgement edited into why it stopped", after: [agentPost("c3", "🤖: I couldn't carry out the plan: no link")], takenUp: true },
+    { name: "a person quoting the acknowledgement", after: [person("c3", "🤖: Plan is approved, working on it...")], takenUp: false },
+  ])("a plan with $name is taken up: $takenUp", ({ after, takenUp }) => {
+    expect(alreadyTakenUp({ plan: "c2", comments: [person("c1", "do it"), agentPost("c2", "🤖: **Plan**\n\n1."), ...after] })).toBe(takenUp)
+  })
+
+  test.each([
+    { name: "a link that isn't https", report: { summary: "Did it.", link: "http://x" }, problem: "the link is not one https address where a person sees the work" },
+    { name: "two links", report: { summary: "Did it.", link: "https://a https://b" }, problem: "the link is not one https address where a person sees the work" },
+    { name: "an empty summary", report: { summary: " ", link: "https://x" }, problem: "the summary is empty" },
+    { name: "a tag in the summary", report: { summary: "ask @clanker", link: "https://x" }, problem: "the summary tags @clanker, which would hand the report back to the agent" },
+  ])("$name is sent back", ({ report, problem }) => {
+    expect(workReportProblems(report)).toEqual([problem])
+  })
+
+  test("the acknowledgement ends as Done in and its link, or as why the plan stopped", () => {
+    expect(outcomeText({ kind: "done", report: { summary: " Did it. ", link: " https://x " } })).toBe("🤖: Done in https://x\n\nDid it.")
+    expect(outcomeText({ kind: "failed", why: "no link" })).toBe("🤖: I couldn't carry out the plan: no link")
   })
 })

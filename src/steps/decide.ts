@@ -4,7 +4,8 @@ import { RETRIES, step } from "./shared"
 
 /**
  * DECIDE: reads the comment and its conversation from its source and says what it asks: an answer from the agent, nothing
- * (an agent's own post, or a reaction that approves nothing), or approval of a plan.
+ * (an agent's own post, a reaction that approves nothing, or approval of a plan already taken up), or approval of a plan,
+ * which it records in `plan`.
  */
 export const decide = step.code({
   endStates: ["forAgent", "notForAgent", "approves", "failed"],
@@ -20,7 +21,7 @@ export const decide = step.code({
       case "notForAgent":
         return { endState: "notForAgent" as const, note: `not for the agent: ${decision.why}` }
       case "approves":
-        return { endState: "approves" as const, note: `approves the plan ${decision.plan}` }
+        return { endState: "approves" as const, fields: { plan: decision.plan }, note: `approves the plan ${decision.plan}` }
     }
   },
 })

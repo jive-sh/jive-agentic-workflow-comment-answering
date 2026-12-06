@@ -46,7 +46,20 @@ sequenceDiagram
     K->>W: complete Post reply: answered or planned
     P->>O: reply "yes", or 👍 on the plan
     O->>W: createTask({ comment, event: "comment" | "reaction" })
-    K->>W: Decide: approves, ends at approvalReceived
+    K->>W: take Decide: approves, records the plan
+    K->>O: commentReply(run, conversation, "🤖: Plan is approved, working on it...", key "ack:<plan>")
+    O-->>P: the acknowledgement
+    K->>W: complete Acknowledge: acknowledged
+    K->>A: run(the plan, working tools)
+    A-->>K: {"summary", "link"}
+    K->>W: complete Work: worked, work.json
+    alt the report is not fit (the line again is capped at 2 travels)
+        K->>W: complete Check work: again, with why
+    end
+    K->>W: complete Check work: ok
+    K->>O: commentEdit(run, acknowledgement, "🤖: Done in <link>" and what was done)
+    O-->>P: the acknowledgement, now "Done in"
+    K->>W: complete Report outcome: done
 ```
 
 ## Steps
@@ -55,11 +68,15 @@ sequenceDiagram
 
 | Step | Kind | What it does | Ends |
 | --- | --- | --- | --- |
-| Decide | code | Reads the comment and its conversation, and applies the rules below | `forAgent`, `notForAgent` (end `ignored`), `approves` (end `approvalReceived`) |
+| Decide | code | Reads the comment and its conversation, and applies the rules below | `forAgent`, `notForAgent` (end `ignored`), `approves`, recording the plan |
 | Mark seen | code | Puts the agent's 👀 on the comment | `seen` |
 | Answer | agent | Drafts an answer, or a plan for any change, from the comment, its conversation and the graph of the version it is on, into `reply.json` | `drafted` |
 | Check reply | code | The verifier: one JSON answer or plan, not empty, at most 7,980 characters, not starting with 🤖 or the plan heading, never tagging `@clanker`. Sends the draft back with why on `again`, a line the diagram caps at 2 travels (`jive:limit`), so the third failed draft ends `givenUp` | `ok`, `again`, `givenUp` (end `unanswered`) |
 | Post reply | code | Posts `🤖: <answer>` or `🤖: **Plan**` and the plan once, under the key `reply:<comment>`, then takes 👀 off | `answered`, `planned` |
+| Acknowledge | code | Posts "🤖: Plan is approved, working on it..." once per plan, under the key `ack:<plan>`. When it is already there and another task of this workflow recorded it, that task took the plan up | `acknowledged`, `alreadyApproved` |
+| Work | agent | Carries out exactly the approved plan in its working folder and reports what it did and a link where a person sees it, into `work.json` | `worked` |
+| Check work | code | The verifier of the report: one JSON object, a summary that isn't empty or too long and doesn't tag `@clanker`, and one https link. Sends it back with why on `again`, capped at 2 travels, so the third failed report ends `givenUp` | `ok`, `again`, `givenUp` |
+| Report outcome | code | Edits the acknowledgement into "🤖: Done in <link>" and what was done, or, after `givenUp`, into "🤖: I couldn't carry out the plan:" and why | `done`, `stopped` (end `workStopped`) |
 
 Each code and agent step except Check reply is tried three times, a minute apart, when its run fails (the server or
 the agent's provider unreachable), then ends at `failed`.
@@ -71,7 +88,9 @@ the agent's provider unreachable), then ends at `failed`.
 - Every person's comment on a workflow's diagram is for the agent, tagged or not, as in a Google Doc. `@clanker` in any
   capitals tags it, but not inside a longer name, a quoted line or code.
 - A change waits for approval: the agent replies with its plan, starting `🤖: **Plan**`, and stops. A person approves it
-  with a reply of "yes" (or "@clanker yes") or a 👍 on the plan.
+  with a reply of "yes" (or "@clanker yes") or a 👍 on the plan. The approval is recorded in the conversation itself:
+  the agent posts "🤖: Plan is approved, working on it..." once per plan, and edits it into "🤖: Done in" and a link
+  when the work is done. Any approval after that post is the same approval, so a 👍 given again changes nothing.
 - 👀 shows as soon as the agent takes a comment, and goes once its reply is posted. One that never goes says no answer came.
 - Each reply is posted once: the server keeps one reply per conversation and key, so a run tried again posts nothing more.
 
@@ -86,12 +105,18 @@ the agent's provider unreachable), then ends at `failed`.
 | `replyKind` | Check reply |
 | How often a task travelled `again` | The platform, on the task's flow |
 | `posted` | Post reply |
+| `plan` | Decide |
+| The acknowledgement post and `acknowledgement` | Acknowledge posts it; Report outcome is the only one that edits it |
+| The work report (`work.json`) | Work |
+| `workResult`, `workProblems` | Check work |
 
 ## Not built yet
 
-- **Carrying out an approved plan.** An approval ends at `approvalReceived`. What follows (posting "🤖: Plan is
-  approved, working on it...", doing the work, and editing that post into "🤖: Done in" with a link) waits on two
-  decisions of Alex's: which agent does the work, and where approvals are recorded.
+- **Where Work runs.** Work runs the agent through the organization's `AgentRunner` in the working folder of the
+  worker that takes it (`WORK_FOLDER`, "."). Which worker that is, what it holds there (a checkout of the repository
+  the plan changes), and how the result becomes a proposal people see wait on two decisions of Alex's: where the
+  agent runs, and how a step reaches a connector. Until a worker with an agent takes the workflow's steps, its tasks
+  wait at Decide.
 - **Other sources.** Google Docs subtabs, GitHub pull requests and Confluence pages, each through a connector the
   organization binds, join as more values of `source`.
 

@@ -1,6 +1,6 @@
 import { FileStore, Workflow } from "@jive-sh/workflow-platform"
 import { Effect, Schema } from "effect"
-import type { Draft } from "../rules"
+import type { Draft, WorkReport } from "../rules"
 import { commentTask } from "../task"
 
 /** The steps' builder: it types each step's run by the services its `access` lists. */
@@ -13,6 +13,7 @@ export const step = Workflow.stepsOf(commentTask)
 export const RETRIES = { limit: 3, delayMs: 60_000, giveUp: "failed" as const }
 
 export const DRAFT_FILE = "reply.json"
+export const WORK_FILE = "work.json"
 
 const DraftJson = Schema.fromJsonString(Schema.Struct({ kind: Schema.Literals(["answer", "plan"]), text: Schema.String }))
 
@@ -22,6 +23,12 @@ export const jsonIn = (text: string): string => text.slice(text.indexOf("{"), te
 /** The draft in the agent's words, or why they hold none. */
 export const draftOf = (words: string): Effect.Effect<Draft, string> =>
   Effect.mapError(Schema.decodeUnknownEffect(DraftJson)(jsonIn(words)), () => 'the reply was not one JSON object {"kind": "answer" | "plan", "text": "..."}')
+
+const WorkJson = Schema.fromJsonString(Schema.Struct({ summary: Schema.String, link: Schema.String }))
+
+/** The work report in the agent's words, or why they hold none. */
+export const workReportOf = (words: string): Effect.Effect<WorkReport, string> =>
+  Effect.mapError(Schema.decodeUnknownEffect(WorkJson)(jsonIn(words)), () => 'the report was not one JSON object {"summary": "...", "link": "https://..."}')
 
 /** The text of a task file, read through the organization's file store. */
 export const readTaskFile = function* (input: { readonly files: ReadonlyArray<{ readonly name: string; readonly ref: string }>; readonly name: string }) {
