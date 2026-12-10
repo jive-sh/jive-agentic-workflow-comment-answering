@@ -7,6 +7,9 @@ reply all live in the organization's own Convex server, and each step runs on th
 
 This package is a library: its pipeline publishes it to npm, and an organization (`jive-abstract-organization`)
 installs the workflow and names it as the answerer of its diagram comments (`comments: { answeredBy: "commentAnswering" }`).
+The organization lists the workflow's name from `jive-agentic-workflow-comment-answering/workflow-names`, a module that
+imports nothing, in its `installed.ts`, which its `convex.config.ts` installs the workflow's component by. It imports the
+definition from `jive-agentic-workflow-comment-answering/workflows` in its `installedWorkflows.ts`.
 
 ## The path of one comment
 
