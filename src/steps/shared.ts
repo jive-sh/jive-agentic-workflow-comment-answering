@@ -15,6 +15,9 @@ export const RETRIES = { limit: 3, delayMs: 60_000, giveUp: "failed" as const }
 export const DRAFT_FILE = "reply.json"
 export const WORK_FILE = "work.json"
 
+/** The classifier Check style asks, by the name the workflow declares it under; the organization binds it to a model. */
+export const STYLE_JUDGE = "styleJudge"
+
 const DraftJson = Schema.fromJsonString(Schema.Struct({ kind: Schema.Literals(["answer", "plan"]), text: Schema.String }))
 
 /** The JSON object in a model's reply, which may be wrapped in words or a fence. Pure. */

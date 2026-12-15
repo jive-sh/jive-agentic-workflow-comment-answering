@@ -20,6 +20,7 @@ sequenceDiagram
     participant W as commentAnswering (workflow)
     participant K as Worker
     participant A as Agent (AgentRunner)
+    participant J as Classifier (Jev, through the organization's TypeSafe connector)
 
     P->>O: workflowComments:add(workflow, version, element, text)
     O->>O: store the comment
@@ -42,6 +43,15 @@ sequenceDiagram
         Note over W,K: back to Answer, which reads why from the task's notes
     end
     K->>W: complete Check reply: ok
+    K->>W: take Check style
+    K->>O: resourceCall(run, styleJudge, classifiers.classify, { state: { reply }, questions })
+    O->>J: classify, as the connector bound to styleJudge
+    J-->>K: the option chosen for each question
+    alt the draft misses the style guide (the line again is capped at 2 travels)
+        K->>W: complete Check style: again, with a reason per failure
+        Note over W,K: back to Answer, which reads why from the task's notes
+    end
+    K->>W: complete Check style: ok
     K->>W: take Post reply
     K->>O: commentReply(run, conversation, "🤖: …", key "reply:<comment>")
     O-->>P: the agent's reply
@@ -75,6 +85,7 @@ sequenceDiagram
 | Mark seen | code | Puts the agent's 👀 on the comment | `seen` |
 | Answer | agent | Drafts an answer, or a plan for any change, from the comment, its conversation and the graph of the version it is on, into `reply.json` | `drafted` |
 | Check reply | code | The verifier: one JSON answer or plan, not empty, at most 7,980 characters, not starting with 🤖 or the plan heading, never tagging `@clanker`. Sends the draft back with why on `again`, a line the diagram caps at 2 travels (`jive:limit`), so the third failed draft ends `givenUp` | `ok`, `again`, `givenUp` (end `unanswered`) |
+| Check style | code | Holds the draft to Alex's style guide (`STYLE_GUIDE` in `src/rules.ts`). Code sends back each bullet of more than 2 sentences. Jev, the organization's classifier bound to `styleJudge`, is asked in one request whether each part (a bullet, or a paragraph outside bullets) is something the person needs, reads plainly and links what it names, and whether the whole reply could be shorter (`src/style-questions.ts`). Sends the draft back with a reason per failure on `again`, capped at 2 travels, so the third failed draft ends `givenUp` | `ok`, `again`, `givenUp` (end `unanswered`) |
 | Post reply | code | Posts `🤖: <answer>` or `🤖: **Plan**` and the plan once, under the key `reply:<comment>`, then takes 👀 off | `answered`, `planned` |
 | Acknowledge | code | Posts "🤖: Plan is approved, working on it..." once per plan, under the key `ack:<plan>`. When it is already there and another task of this workflow recorded it, that task took the plan up | `acknowledged`, `alreadyApproved` |
 | Work | agent | Carries out exactly the approved plan in its working folder and reports what it did and a link where a person sees it, into `work.json` | `worked` |
@@ -120,11 +131,14 @@ the agent's provider unreachable), then ends at `failed`.
   the plan changes), and how the result becomes a proposal people see wait on two decisions of Alex's: where the
   agent runs, and how a step reaches a connector. Until a worker with an agent takes the workflow's steps, its tasks
   wait at Decide.
+- **Binding the style judge.** Check style asks the classifier the organization binds to `styleJudge`; an organization
+  installs `jive-connector-typesafe`, connects a TypeSafe account and binds `styleJudge` to a model such as `jev-latest`.
+  Until it does, the organization refuses to start this workflow, naming the unbound resource.
 - **Other sources.** Google Docs subtabs, GitHub pull requests and Confluence pages, each through a connector the
   organization binds, join as more values of `source`.
 
 ## Developing
 
 `bun run compile` checks the diagram against the code and writes `src/generated/`. `bun run jive:cicd:audit` type-checks
-and runs the tests: `src/rules.test.ts` covers the rules, and `src/workflow.test.ts` runs comments through the compiled
+and runs the tests: `src/rules.test.ts` covers the rules, `src/style-questions.test.ts` what each of Jev's answers means, and `src/workflow.test.ts` runs comments through the compiled
 workflow on fakes of the services its steps declare (`src/testing/harness.ts`), with no server and no model.

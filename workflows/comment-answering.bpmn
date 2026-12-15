@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Comment answering: a comment left on an element of a workflow's diagram becomes a task. Decide says whether it is
      for the agent; Mark seen puts 👀 on it; Answer drafts an answer or a plan; Check reply verifies the draft, sending it
-     back on a line capped at two travels; Post reply posts it once and takes 👀 off. A person's approval of a plan is
+     back on a line capped at two travels; Check style holds it to the style guide, sending it back on its own line
+     capped at two travels; Post reply posts it once and takes 👀 off. A person's approval of a plan is
      acknowledged once per plan; Work carries the plan out; Check work verifies its report, sending it back on a line
      capped at two travels; Report outcome edits the acknowledgement into "Done in" and a link, or why it stopped. jive:kind and jive:export bind each element to the
      value src/index.ts exports. -->
@@ -40,6 +41,7 @@
     <bpmn:exclusiveGateway id="draftJoin">
       <bpmn:incoming>seen</bpmn:incoming>
       <bpmn:incoming>again</bpmn:incoming>
+      <bpmn:incoming>styleAgain</bpmn:incoming>
       <bpmn:outgoing>toAnswer</bpmn:outgoing>
     </bpmn:exclusiveGateway>
     <bpmn:task id="answer" name="Answer" jive:kind="agent" jive:export="answer">
@@ -63,8 +65,20 @@
       <bpmn:outgoing>givenUp</bpmn:outgoing>
     </bpmn:exclusiveGateway>
 
-    <bpmn:serviceTask id="postReply" name="Post reply" jive:kind="code" jive:export="postReply">
+    <bpmn:serviceTask id="checkStyle" name="Check style" jive:kind="code" jive:export="checkStyle">
       <bpmn:incoming>ok</bpmn:incoming>
+      <bpmn:outgoing>fromCheckStyle</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="checkStyleEnds" name="meets the style guide?" jive:ends="checkStyle">
+      <bpmn:incoming>fromCheckStyle</bpmn:incoming>
+      <bpmn:outgoing>styleOk</bpmn:outgoing>
+      <bpmn:outgoing>styleAgain</bpmn:outgoing>
+      <bpmn:outgoing>styleGivenUp</bpmn:outgoing>
+      <bpmn:outgoing>checkStyleFails</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <bpmn:serviceTask id="postReply" name="Post reply" jive:kind="code" jive:export="postReply">
+      <bpmn:incoming>styleOk</bpmn:incoming>
       <bpmn:outgoing>fromPostReply</bpmn:outgoing>
     </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="postReplyEnds" name="posted as?" jive:ends="postReply">
@@ -129,11 +143,15 @@
     <bpmn:endEvent id="endDone" name="done" jive:end="done"><bpmn:incoming>done</bpmn:incoming></bpmn:endEvent>
     <bpmn:endEvent id="endWorkStopped" name="work stopped" jive:end="workStopped"><bpmn:incoming>stopped</bpmn:incoming></bpmn:endEvent>
     <bpmn:endEvent id="endAlreadyApproved" name="already approved" jive:end="alreadyApproved"><bpmn:incoming>alreadyApproved</bpmn:incoming></bpmn:endEvent>
-    <bpmn:endEvent id="endUnanswered" name="unanswered" jive:end="unanswered"><bpmn:incoming>givenUp</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="endUnanswered" name="unanswered" jive:end="unanswered">
+      <bpmn:incoming>givenUp</bpmn:incoming>
+      <bpmn:incoming>styleGivenUp</bpmn:incoming>
+    </bpmn:endEvent>
     <bpmn:endEvent id="endFailed" name="failed" jive:end="failed">
       <bpmn:incoming>decideFails</bpmn:incoming>
       <bpmn:incoming>markSeenFails</bpmn:incoming>
       <bpmn:incoming>answerFails</bpmn:incoming>
+      <bpmn:incoming>checkStyleFails</bpmn:incoming>
       <bpmn:incoming>postReplyFails</bpmn:incoming>
       <bpmn:incoming>acknowledgeFails</bpmn:incoming>
       <bpmn:incoming>workFails</bpmn:incoming>
@@ -154,9 +172,14 @@
     <bpmn:sequenceFlow id="drafted" name="drafted" sourceRef="answerEnds" targetRef="checkReply" />
     <bpmn:sequenceFlow id="answerFails" name="failed" sourceRef="answerEnds" targetRef="endFailed" />
     <bpmn:sequenceFlow id="fromCheckReply" sourceRef="checkReply" targetRef="checkReplyEnds" />
-    <bpmn:sequenceFlow id="ok" name="ok" sourceRef="checkReplyEnds" targetRef="postReply" />
+    <bpmn:sequenceFlow id="ok" name="ok" sourceRef="checkReplyEnds" targetRef="checkStyle" />
     <bpmn:sequenceFlow id="again" name="again" sourceRef="checkReplyEnds" targetRef="draftJoin" jive:limit="2" jive:giveUp="givenUp" />
     <bpmn:sequenceFlow id="givenUp" name="givenUp" sourceRef="checkReplyEnds" targetRef="endUnanswered" />
+    <bpmn:sequenceFlow id="fromCheckStyle" sourceRef="checkStyle" targetRef="checkStyleEnds" />
+    <bpmn:sequenceFlow id="styleOk" name="ok" sourceRef="checkStyleEnds" targetRef="postReply" />
+    <bpmn:sequenceFlow id="styleAgain" name="again" sourceRef="checkStyleEnds" targetRef="draftJoin" jive:limit="2" jive:giveUp="givenUp" />
+    <bpmn:sequenceFlow id="styleGivenUp" name="givenUp" sourceRef="checkStyleEnds" targetRef="endUnanswered" />
+    <bpmn:sequenceFlow id="checkStyleFails" name="failed" sourceRef="checkStyleEnds" targetRef="endFailed" />
     <bpmn:sequenceFlow id="fromPostReply" sourceRef="postReply" targetRef="postReplyEnds" />
     <bpmn:sequenceFlow id="answered" name="answered" sourceRef="postReplyEnds" targetRef="endAnswered" />
     <bpmn:sequenceFlow id="planned" name="planned" sourceRef="postReplyEnds" targetRef="endPlanned" />

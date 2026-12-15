@@ -1,6 +1,7 @@
-import { AgentRunner, FileStore, type GraphLine, type LineEnd, lineOutOfStep, type TaskFile, Tasks, type Travelled, WorkflowComments } from "@jive-sh/workflow-platform"
+import { AgentRunner, FileStore, type GraphLine, type LineEnd, lineOutOfStep, Resources, type TaskFile, Tasks, type Travelled, WorkflowComments } from "@jive-sh/workflow-platform"
 import { Effect, Layer, Option, Schema } from "effect"
 import { commentAnswering } from "../generated/commentAnswering"
+import { STYLE_JUDGE } from "../steps/shared"
 import type { CommentFields } from "../task"
 
 type Comment = WorkflowComments.WorkflowComment
@@ -96,6 +97,33 @@ export class ScriptedAgent implements AgentRunner.IAgentRunner {
   }
 }
 
+/**
+ * The organization's classifier as a step's `Resources` reaches it: each `classifiers.classify` call answers every
+ * question with its first (passing) option, except those the call's entry in `failing` names, by key, with the option
+ * chosen. A call to any other resource or function is refused, as the worker refuses one the step's access doesn't list.
+ * It records each call's arguments.
+ */
+export class ScriptedJev implements Resources.IResources {
+  readonly asked: Array<{ readonly state: unknown; readonly questions: Readonly<Record<string, { readonly criteria: Readonly<Record<string, string | null>> }>> }> = []
+  constructor(private readonly failing: ReadonlyArray<Readonly<Record<string, string>>> = []) {}
+  *call(input: { readonly resource: string; readonly module: string; readonly function: string; readonly args?: Readonly<Record<string, unknown>> }) {
+    if (input.resource !== STYLE_JUDGE || input.module !== "classifiers" || input.function !== "classify") {
+      return yield* Effect.fail(new Resources.ResourceCallFailed({ resource: input.resource, call: `${input.module}.${input.function}`, cause: "not the style judge's classify" }))
+    }
+    const args = input.args as ScriptedJev["asked"][number]
+    this.asked.push(args)
+    const failing = this.failing[Math.min(this.asked.length - 1, this.failing.length - 1)] ?? {}
+    const answers = Object.fromEntries(
+      Object.entries(args.questions).map(([key, question]) => {
+        const labels = Object.keys(question.criteria)
+        const choice = failing[key] ?? labels[0]!
+        return [key, { choice, confidence: 0.9, probabilities: Object.fromEntries(labels.map((label) => [label, label === choice ? 0.9 : 0.1 / (labels.length - 1)])) }]
+      }),
+    )
+    return { status: "classified", answers, model: "jev-scripted", inputTokens: 1, outputTokens: 1 }
+  }
+}
+
 class MemoryFiles implements FileStore.IFileStore {
   private readonly bytes = new Map<string, Uint8Array>()
   private next = 1;
@@ -119,6 +147,8 @@ class MemoryFiles implements FileStore.IFileStore {
 export const runTask = async (input: {
   readonly comments: FakeComments
   readonly agent: ScriptedAgent
+  /** The style judge; absent, one that passes every draft. */
+  readonly jev?: ScriptedJev
   readonly fields: Pick<CommentFields, "source" | "comment" | "event">
   readonly runTwice?: string
   /** Other tasks of the workflow, as `Tasks.find` reads them: each matched by every field its `where` names. */
@@ -131,6 +161,7 @@ export const runTask = async (input: {
     Layer.succeed(WorkflowComments.WorkflowComments, input.comments),
     Layer.succeed(AgentRunner.AgentRunner, input.agent),
     Layer.succeed(FileStore.FileStore, files),
+    Layer.succeed(Resources.Resources, input.jev ?? new ScriptedJev()),
     Layer.succeed(Tasks.Tasks, {
       *find(query) {
         const where = Object.entries(query.where ?? {})

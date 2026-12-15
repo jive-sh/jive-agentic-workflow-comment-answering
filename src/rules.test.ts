@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { alreadyTakenUp, draftProblems, outcomeText, replyText, saysYes, tagsAgent, workReportProblems } from "./rules"
+import { alreadyTakenUp, bulletProblems, bulletsOf, draftProblems, outcomeText, partsOf, replyText, saysYes, sentencesIn, STYLE_GUIDE, tagsAgent, workReportProblems } from "./rules"
 
 describe("tagsAgent", () => {
   test.each([
@@ -71,5 +71,70 @@ describe("approved work", () => {
   test("the acknowledgement ends as Done in and its link, or as why the plan stopped", () => {
     expect(outcomeText({ kind: "done", report: { summary: " Did it. ", link: " https://x " } })).toBe("🤖: Done in https://x\n\nDid it.")
     expect(outcomeText({ kind: "failed", why: "no link" })).toBe("🤖: I couldn't carry out the plan: no link")
+  })
+})
+
+describe("sentencesIn", () => {
+  test.each([
+    { name: "one sentence", bullet: "Judge runs once.", sentences: 1 },
+    { name: "no end mark, which is still one", bullet: "Judge runs once", sentences: 1 },
+    { name: "three full stops", bullet: "One. Two. Three.", sentences: 3 },
+    { name: "a question and an exclamation", bullet: "Is it? Yes! Done.", sentences: 3 },
+    { name: "an ellipsis, counted once", bullet: "Wait... really.", sentences: 2 },
+    { name: "a number with a dot", bullet: "Version 1.2 is out.", sentences: 1 },
+    { name: "a link whose address has dots", bullet: "Read [the guide](https://x.com/v1.2/a.md). Then reply.", sentences: 2 },
+    { name: "a link's text with a full stop inside", bullet: "See [the doc. tab](https://x.com) now.", sentences: 2 },
+    { name: "inline code with dots and spaces", bullet: "Run `bun test a.test.ts. now` first.", sentences: 1 },
+    { name: "a bare address with dots", bullet: "Open https://github.com/jive-sh/x/blob/a.b/c.ts and look.", sentences: 1 },
+  ])("$name: $sentences", ({ bullet, sentences }) => {
+    expect(sentencesIn(bullet)).toBe(sentences)
+  })
+})
+
+describe("the parts of a reply", () => {
+  test.each([
+    { name: "dashes", text: "- a\n- b", bullets: ["a", "b"] },
+    { name: "stars and pluses", text: "* a\n+ b", bullets: ["a", "b"] },
+    { name: "numbers with a dot or a bracket", text: "1. one\n2) two", bullets: ["one", "two"] },
+    { name: "continuation lines, up to a blank line", text: "- x\n  continued line\n\nprose", bullets: ["x continued line"] },
+    { name: "a dash with no space after it", text: "-no space", bullets: [] },
+    { name: "prose only", text: "Just prose. More prose.", bullets: [] },
+  ])("bullets of $name", ({ text, bullets }) => {
+    expect(bulletsOf(text)).toEqual(bullets)
+  })
+
+  test("each bullet and each paragraph outside bullets is a part, numbered within its kind; the plan heading is none", () => {
+    expect(partsOf("**Plan**\n\nIntro line\nstill intro\n\n- a\n  more of a\n- b\n\nOutro.")).toEqual([
+      { kind: "Paragraph", number: 1, text: "Intro line still intro" },
+      { kind: "Bullet", number: 1, text: "a more of a" },
+      { kind: "Bullet", number: 2, text: "b" },
+      { kind: "Paragraph", number: 2, text: "Outro." },
+    ])
+  })
+})
+
+describe("bulletProblems", () => {
+  test.each([
+    { name: "bullets of two sentences or fewer", text: "- One. Two.\n- Three.", problems: [] },
+    { name: "a paragraph of many sentences outside bullets", text: "One. Two. Three. Four.\n\n- Fine.", problems: [] },
+    { name: "a bullet of three sentences", text: "- One. Two. Three.\n- Fine.", problems: ['a bullet holds at most 2 sentences; this one holds 3: "One. Two. Three."'] },
+    { name: "sentences on a continuation line", text: "- One.\n  Two. Three.", problems: ['a bullet holds at most 2 sentences; this one holds 3: "One. Two. Three."'] },
+    {
+      name: "each long bullet, cut at 80 characters",
+      text: `- ${"word ".repeat(20)}one. Two. Three.\n- A. B. C. D.`,
+      problems: [
+        `a bullet holds at most 2 sentences; this one holds 3: "${"word ".repeat(16)}…"`,
+        'a bullet holds at most 2 sentences; this one holds 4: "A. B. C. D."',
+      ],
+    },
+  ])("$name", ({ text, problems }) => {
+    expect(bulletProblems(text)).toEqual(problems)
+  })
+
+  test("the style guide is Alex's text, with the bullet limit", () => {
+    expect(STYLE_GUIDE).toBe(`- As short as possible while complete: only what the person needs to understand or approve; never what stays unchanged, mechanics, or restated context.
+- Plain English a reader understands cold: complete sentences, no jargon or internal ids without a link.
+- Each bullet at most 2 sentences.
+- Links what it names (a heading, a doc tab, a file, a commit, a PR) instead of describing where it is.`)
   })
 })

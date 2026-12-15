@@ -1,7 +1,7 @@
 /** One comment through the whole workflow, on fakes of the services its steps declare. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
-import { FakeComments, runTask, ScriptedAgent } from "./testing/harness"
+import { FakeComments, runTask, ScriptedAgent, ScriptedJev } from "./testing/harness"
 
 const ALEX = { kind: "person", account: "alex" } as const
 const answerJson = (text: string) => JSON.stringify({ kind: "answer", text })
@@ -13,7 +13,7 @@ describe("a person's comment on a workflow element", () => {
     const asked = comments.add({ author: ALEX, text: "Why does Judge run twice?" })
     const agent = new ScriptedAgent([answerJson("Judge runs once per draft round.")])
     const done = await runTask({ comments, agent, fields: { source: "workflow-diagram", comment: asked, event: "comment" } })
-    expect(done.trace).toEqual(["decide", "markSeen", "answer", "checkReply", "postReply"])
+    expect(done.trace).toEqual(["decide", "markSeen", "answer", "checkReply", "checkStyle", "postReply"])
     expect(done.end).toBe("answered")
     expect(comments.writes).toEqual([`react 👀 ${asked}`, "reply c2", `unreact 👀 ${asked}`])
     expect(comments.find("c2").text).toBe("🤖: Judge runs once per draft round.")
@@ -168,7 +168,7 @@ describe("Check reply, the verifier", () => {
     const asked = comments.add({ author: ALEX, text: "Why?" })
     const agent = new ScriptedAgent(["no json here", answerJson("Because of the cap.")])
     const done = await runTask({ comments, agent, fields: { source: "workflow-diagram", comment: asked, event: "comment" } })
-    expect(done.trace).toEqual(["decide", "markSeen", "answer", "checkReply", "answer", "checkReply", "postReply"])
+    expect(done.trace).toEqual(["decide", "markSeen", "answer", "checkReply", "answer", "checkReply", "checkStyle", "postReply"])
     expect(done.end).toBe("answered")
     expect(agent.asked[1]!.prompt).toContain("Your earlier drafts were sent back:\n- the reply was not one JSON object")
   })
@@ -183,5 +183,42 @@ describe("Check reply, the verifier", () => {
     expect(comments.writes).toEqual([`react 👀 ${asked}`])
     expect(done.trace).toEqual(["decide", "markSeen", "answer", "checkReply", "answer", "checkReply", "answer", "checkReply"])
     expect(done.notes.at(-1)!.note).toBe("ended givenUp: line step.checkReply.again>step.answer reached its limit")
+  })
+})
+
+describe("Check style, the style guide", () => {
+  const ESSAY = "- Judge runs once per round. It reads the draft. Then it scores it."
+  const SHORT = "- Judge runs once per round, [as its step says](https://jive.sh/judge)."
+
+  test("a draft that misses the guide goes back to Answer with a reason per failure, and the draft that meets it is posted", async () => {
+    const comments = new FakeComments()
+    const asked = comments.add({ author: ALEX, text: "Why does Judge run twice?" })
+    const agent = new ScriptedAgent([answerJson(ESSAY), answerJson(SHORT)])
+    const jev = new ScriptedJev([{ bullet1_need: "mechanics" }, {}])
+    const done = await runTask({ comments, agent, jev, fields: { source: "workflow-diagram", comment: asked, event: "comment" } })
+    expect(done.trace).toEqual(["decide", "markSeen", "answer", "checkReply", "checkStyle", "answer", "checkReply", "checkStyle", "postReply"])
+    expect(done.end).toBe("answered")
+    expect(agent.asked[1]!.prompt).toContain(
+      'Your earlier drafts were sent back:\n- a bullet holds at most 2 sentences; this one holds 3: "Judge runs once per round. It reads the draft. Then it scores it."; ' +
+        'Bullet 1 ("Judge runs once per round. It reads the draft. Then it score…"): explains mechanics they don\'t need to approve: keep only the change',
+    )
+    expect(comments.find("c2").text).toBe(`🤖: ${SHORT}`)
+    // Jev was asked about the draft's text, every question of the reply in one request.
+    expect(jev.asked[1]!.state).toEqual({ reply: SHORT })
+    expect(Object.keys(jev.asked[1]!.questions)).toEqual(["bullet1_need", "bullet1_plain", "bullet1_links", "reply_short"])
+  })
+
+  test("after three drafts that miss the guide nothing is posted, and the notes say why", async () => {
+    const comments = new FakeComments()
+    const asked = comments.add({ author: ALEX, text: "Why?" })
+    const agent = new ScriptedAgent([answerJson(SHORT)])
+    const done = await runTask({ comments, agent, jev: new ScriptedJev([{ reply_short: "longer" }]), fields: { source: "workflow-diagram", comment: asked, event: "comment" } })
+    expect(done.trace).toEqual(["decide", "markSeen", "answer", "checkReply", "checkStyle", "answer", "checkReply", "checkStyle", "answer", "checkReply", "checkStyle"])
+    expect(done.end).toBe("unanswered")
+    expect(comments.writes).toEqual([`react 👀 ${asked}`])
+    expect(done.notes.slice(-2).map((note) => note.note)).toEqual([
+      "The reply as a whole could say the same in fewer words: merge or cut parts",
+      "ended givenUp: line step.checkStyle.again>step.answer reached its limit",
+    ])
   })
 })

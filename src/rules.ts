@@ -107,6 +107,68 @@ export const draftProblems = (draft: Draft): ReadonlyArray<string> => {
   return problems
 }
 
+/** The most sentences a bullet may hold: a person reviews hundreds of replies at once, and links carry the detail. */
+export const SENTENCES_PER_BULLET = 2
+
+/** Alex's style guide for every reply, which Answer writes to and Check style holds drafts to. */
+export const STYLE_GUIDE = `- As short as possible while complete: only what the person needs to understand or approve; never what stays unchanged, mechanics, or restated context.
+- Plain English a reader understands cold: complete sentences, no jargon or internal ids without a link.
+- Each bullet at most ${SENTENCES_PER_BULLET} sentences.
+- Links what it names (a heading, a doc tab, a file, a commit, a PR) instead of describing where it is.`
+
+/** A line that starts a bullet: `-`, `*` or `+`, or a number and a dot or bracket. */
+const BULLET = /^\s*(?:[-*+]|\d+[.)])\s+/
+
+/** One part of a reply: a bullet with the lines that continue it, or a paragraph outside bullets, numbered within its kind. */
+export interface ReplyPart {
+  readonly kind: "Bullet" | "Paragraph"
+  readonly number: number
+  readonly text: string
+}
+
+/**
+ * The parts of a reply, in order. A bullet starts at a bullet line and the non-blank lines after it continue it; a
+ * paragraph is non-blank lines outside a bullet; a blank line ends either. A part that is only the plan heading is no
+ * part. Pure.
+ */
+export const partsOf = (text: string): ReadonlyArray<ReplyPart> => {
+  const blocks: Array<{ readonly kind: ReplyPart["kind"]; readonly lines: Array<string> }> = []
+  let current: { readonly kind: ReplyPart["kind"]; readonly lines: Array<string> } | null = null
+  for (const line of text.split("\n")) {
+    if (BULLET.test(line)) blocks.push((current = { kind: "Bullet", lines: [line.replace(BULLET, "")] }))
+    else if (line.trim() === "") current = null
+    else if (current !== null) current.lines.push(line.trim())
+    else blocks.push((current = { kind: "Paragraph", lines: [line.trim()] }))
+  }
+  const numbered = { Bullet: 0, Paragraph: 0 }
+  return blocks
+    .map((block) => ({ kind: block.kind, text: block.lines.join(" ") }))
+    .filter((part) => part.text.trim() !== PLAN_HEADING)
+    .map((part) => ({ ...part, number: ++numbered[part.kind] }))
+}
+
+/** The bullets of a text, each with the lines that continue it, up to a blank line or the next bullet. Pure. */
+export const bulletsOf = (text: string): ReadonlyArray<string> => partsOf(text).filter((part) => part.kind === "Bullet").map((part) => part.text)
+
+/** Sentences in a bullet: the full stops, question and exclamation marks that end one, outside links and code. Pure. */
+export const sentencesIn = (bullet: string): number => {
+  const prose = bullet
+    .replace(/`[^`]*`/g, "code")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/<?https?:\/\/\S+?>?(?=[\s)]|$)/g, "link")
+  return Math.max(1, (prose.match(/[.!?]+(?=\s|$)/g) ?? []).length)
+}
+
+/** `text` cut to `most` characters, with … when it was longer. Pure. */
+export const quoted = (input: { readonly text: string; readonly most: number }): string =>
+  `"${input.text.slice(0, input.most)}${input.text.length > input.most ? "…" : ""}"`
+
+/** Each bullet of a draft that holds more than its sentences, in words the agent can act on. Pure. */
+export const bulletProblems = (text: string): ReadonlyArray<string> =>
+  bulletsOf(text)
+    .filter((bullet) => sentencesIn(bullet) > SENTENCES_PER_BULLET)
+    .map((bullet) => `a bullet holds at most ${SENTENCES_PER_BULLET} sentences; this one holds ${sentencesIn(bullet)}: ${quoted({ text: bullet, most: 80 })}`)
+
 /** The reply as it is posted: the agent prefix, and the plan heading on a plan. Pure. */
 export const replyText = (draft: Draft): string =>
   draft.kind === "plan" ? `${AGENT_PREFIX} ${PLAN_HEADING}\n\n${draft.text.trim()}` : `${AGENT_PREFIX} ${draft.text.trim()}`
