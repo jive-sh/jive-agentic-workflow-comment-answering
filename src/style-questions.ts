@@ -34,7 +34,7 @@ const PART_QUESTIONS: Readonly<Record<"need" | "plain" | "links", StyleQuestion>
     passing: { label: "plain", criteria: "Plain English in complete sentences, understood without any other context." },
     failing: {
       jargon: {
-        criteria: "Uses jargon, internal names or ids the reader can't follow without a link.",
+        criteria: "Uses a term, internal name or id the reader can't know, with no link and no explanation; a linked name is fine.",
         reason: "uses jargon or internal ids without a link: say it plainly or link it",
       },
       fragments: { criteria: "Notes or fragments rather than complete sentences.", reason: "is notes, not sentences: write it as sentences" },
@@ -55,10 +55,10 @@ const PART_QUESTIONS: Readonly<Record<"need" | "plain" | "links", StyleQuestion>
 
 /** The question asked of the whole reply. */
 const WHOLE_QUESTION: StyleQuestion = {
-  instructions: () => "Could this reply give the person everything they need in noticeably fewer words?",
-  passing: { label: "short", criteria: "No: every part is needed and each is as short as it can be." },
+  instructions: () => "Does any part of this reply repeat another, or could a part be dropped without the person losing anything they need?",
+  passing: { label: "short", criteria: "No: each part says something the others do not, and the person needs each one." },
   failing: {
-    longer: { criteria: "Yes: parts could be merged, cut or said in fewer words.", reason: "The reply as a whole could say the same in fewer words: merge or cut parts" },
+    longer: { criteria: "Yes: two parts say the same thing, or a part adds nothing the person needs.", reason: "The reply as a whole could say the same in fewer words: merge or cut parts" },
   },
 }
 

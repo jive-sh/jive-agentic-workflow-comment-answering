@@ -38,12 +38,13 @@ describe("the questions Check style asks Jev", () => {
     })
     expect(questions["bullet1_plain"]!.instructions).toBe(`How does this part read to someone who has not seen the work? The part: "${PART}"`)
     expect(Object.keys(questions["bullet1_plain"]!.criteria)).toEqual(["plain", "jargon", "fragments", "tangled"])
+    expect(questions["bullet1_plain"]!.criteria["jargon"]).toBe("Uses a term, internal name or id the reader can't know, with no link and no explanation; a linked name is fine.")
     expect(questions["bullet1_links"]!.instructions).toBe(`Does this part link what it names? The part: "${PART}"`)
     expect(Object.keys(questions["bullet1_links"]!.criteria)).toEqual(["linked", "described"])
     expect(questions["reply_short"]).toEqual({
       type: "choice",
-      instructions: "Could this reply give the person everything they need in noticeably fewer words?",
-      criteria: { short: "No: every part is needed and each is as short as it can be.", longer: "Yes: parts could be merged, cut or said in fewer words." },
+      instructions: "Does any part of this reply repeat another, or could a part be dropped without the person losing anything they need?",
+      criteria: { short: "No: each part says something the others do not, and the person needs each one.", longer: "Yes: two parts say the same thing, or a part adds nothing the person needs." },
     })
   })
 })
