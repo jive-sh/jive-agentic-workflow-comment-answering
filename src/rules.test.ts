@@ -86,6 +86,7 @@ describe("sentencesIn", () => {
     { name: "a link's text with a full stop inside", bullet: "See [the doc. tab](https://x.com) now.", sentences: 2 },
     { name: "inline code with dots and spaces", bullet: "Run `bun test a.test.ts. now` first.", sentences: 1 },
     { name: "a bare address with dots", bullet: "Open https://github.com/jive-sh/x/blob/a.b/c.ts and look.", sentences: 1 },
+    { name: "a bare address with a dot inside, mid-sentence", bullet: "Point https://example.com/x.y at it.", sentences: 1 },
   ])("$name: $sentences", ({ bullet, sentences }) => {
     expect(sentencesIn(bullet)).toBe(sentences)
   })
@@ -119,6 +120,16 @@ describe("bulletProblems", () => {
     { name: "a paragraph of many sentences outside bullets", text: "One. Two. Three. Four.\n\n- Fine.", problems: [] },
     { name: "a bullet of three sentences", text: "- One. Two. Three.\n- Fine.", problems: ['a bullet holds at most 2 sentences; this one holds 3: "One. Two. Three."'] },
     { name: "sentences on a continuation line", text: "- One.\n  Two. Three.", problems: ['a bullet holds at most 2 sentences; this one holds 3: "One. Two. Three."'] },
+    {
+      name: "a sentence ending in a bare address",
+      text: "- See https://example.com/a. Then this. And that.",
+      problems: ['a bullet holds at most 2 sentences; this one holds 3: "See https://example.com/a. Then this. And that."'],
+    },
+    {
+      name: "a sentence ending in an address in angle brackets",
+      text: "- Open <https://example.com/a>. Then this. And that.",
+      problems: ['a bullet holds at most 2 sentences; this one holds 3: "Open <https://example.com/a>. Then this. And that."'],
+    },
     {
       name: "each long bullet, cut at 80 characters",
       text: `- ${"word ".repeat(20)}one. Two. Three.\n- A. B. C. D.`,

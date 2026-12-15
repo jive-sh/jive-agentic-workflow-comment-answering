@@ -155,7 +155,8 @@ export const sentencesIn = (bullet: string): number => {
   const prose = bullet
     .replace(/`[^`]*`/g, "code")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/<?https?:\/\/\S+?>?(?=[\s)]|$)/g, "link")
+    // A full stop right after a link ends its sentence; it is no part of the link.
+    .replace(/<?https?:\/\/\S+?>?(?=[.!?]*(?:[\s)]|$))/g, "link")
   return Math.max(1, (prose.match(/[.!?]+(?=\s|$)/g) ?? []).length)
 }
 
