@@ -10,6 +10,11 @@ import { DRAFT_FILE, draftOf, readTaskFile, step } from "./shared"
  * comment is left unanswered, with its 👀 still on it to say so.
  */
 export const checkReply = step.code({
+  activity: {
+    title: "Check the reply",
+    description: "Check that the draft contains one answer or plan and fits the reply limit.",
+    question: "Does the draft pass?",
+  },
   endStates: ["ok", "again", "givenUp"],
   access: { services: [FileStore.FileStore] },
   run: function* (task) {

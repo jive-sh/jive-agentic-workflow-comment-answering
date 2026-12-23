@@ -1,4 +1,5 @@
 export { commentTask } from "./task"
+export { withoutStyleJudge } from "./without-style-judge"
 export { commentAnswering } from "./comment-answering"
 export { decide } from "./steps/decide"
 export { markSeen } from "./steps/mark-seen"

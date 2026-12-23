@@ -1,10 +1,60 @@
 /** One comment through the whole workflow, on fakes of the services its steps declare. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
+import { activityOfGraph, jev } from "@jive-sh/workflow-platform"
+import { commentAnswering } from "./generated/commentAnswering"
+import { commentAnswering as original } from "comment-answering-v04/workflows"
+import { withoutStyleJudge } from "./index"
+import { STYLE_JUDGE } from "./steps/shared"
 import { FakeComments, runTask, ScriptedAgent, ScriptedJev } from "./testing/harness"
 
 const ALEX = { kind: "person", account: "alex" } as const
+
+test("the diagram separates deterministic checks, writing and the installed classifier", () => {
+  const activity = activityOfGraph(commentAnswering.graph, { [STYLE_JUDGE]: jev })
+  expect(activity.inputs).toMatchObject([{ name: "event", resource: "workflow-diagram", eventTypes: ["comment", "reaction"] }])
+  const step = (id: string) => activity.steps.find(one => one.id === id)
+  expect(step("answer")?.kind).toBe("agent")
+  expect(step("checkReply")?.kind).toBe("code")
+  expect(step("checkStyle")).toMatchObject({ kind: "decision", models: [jev] })
+  expect(activityOfGraph(commentAnswering.graph).steps.find(one => one.id === "checkStyle")?.models).toEqual([])
+  expect(activity.edges.find(edge => edge.from === "checkStyle" && edge.to === "answer")?.guard).toBe("Revise the style")
+  expect(step("reportOutcome")?.effects).toEqual([{ op: "action", resource: "workflow-diagram", name: "edit" }])
+})
+
 const answerJson = (text: string) => JSON.stringify({ kind: "answer", text })
+
+test("the unbound workflow runs 0.4.0 unchanged with the shared diagram labels", async () => {
+  const workflow = withoutStyleJudge(commentAnswering.graph)
+  expect(workflow.runnableSteps).toBe(original.runnableSteps)
+  expect(workflow.task).toBe(original.task)
+  expect(workflow.package).toBe(original.package)
+  expect(workflow.package).toMatchObject({ value: { version: "0.4.0" } })
+  const { title, steps, events, lines, ...graph } = workflow.graph
+  expect({
+    ...graph,
+    steps: steps.map(({ activity, ...step }) => step),
+    events: events.map(event => event.kind === "task" ? { kind: event.kind, id: event.id } : event),
+    lines: lines.map(({ guard, ...line }) => line),
+  }).toEqual(original.graph)
+  expect(title).toBe(commentAnswering.graph.title)
+  expect(events).toEqual(commentAnswering.graph.events)
+  for (const step of steps) {
+    expect(step.activity?.description).toBeTruthy()
+    expect(step.activity).toEqual(commentAnswering.graph.steps.find(other => other.id === step.id)?.activity)
+  }
+  expect(lines.find(({ from }) => "step" in from && from.step === "checkReply" && from.endState === "ok"))
+    .toMatchObject({ to: { step: "postReply" }, guard: "Draft verified" })
+  const comments = new FakeComments()
+  const comment = comments.add({ author: ALEX, text: "What changed?" })
+  const jev = new ScriptedJev()
+  const agent = new ScriptedAgent(["invalid", answerJson("The limit changed.")])
+  const result = await runTask({ workflow, comments, agent, jev, fields: { source: "workflow-diagram", comment, event: "comment" } })
+  expect(result.trace).toEqual(["decide", "markSeen", "answer", "checkReply", "answer", "checkReply", "postReply"])
+  expect(result.end).toBe("answered")
+  expect(agent.asked[0]?.instructions).toContain("by its id in the graph")
+  expect(jev.asked).toEqual([])
+})
 const planJson = (text: string) => JSON.stringify({ kind: "plan", text })
 
 describe("a person's comment on a workflow element", () => {

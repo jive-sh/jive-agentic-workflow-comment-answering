@@ -12,6 +12,15 @@ import { DRAFT_FILE, draftOf, RETRIES, readTaskFile, STYLE_JUDGE, step } from ".
  * fails ends `givenUp`, and the comment is left unanswered.
  */
 export const checkStyle = step.code({
+  activity: {
+    title: "Check style",
+    description: "Check sentence counts and ask the configured classifier to evaluate the writing.",
+    question: "Does the draft meet the style guide?",
+    kind: "decision",
+    effects: [
+      { op: "action", resource: STYLE_JUDGE, name: "classify" },
+    ],
+  },
   endStates: ["ok", "again", "givenUp", "failed"],
   access: { services: [FileStore.FileStore, Resources.Resources], resources: [STYLE_JUDGE] },
   retries: RETRIES,

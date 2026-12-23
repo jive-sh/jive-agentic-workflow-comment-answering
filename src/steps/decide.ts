@@ -8,6 +8,14 @@ import { RETRIES, step } from "./shared"
  * which it records in `plan`.
  */
 export const decide = step.code({
+  activity: {
+    title: "Route the comment",
+    description: "Read the conversation and check whether the comment requests a reply or approves a plan.",
+    question: "What needs a response?",
+    effects: [
+      { op: "action", resource: "workflow-diagram", name: "get" },
+    ],
+  },
   endStates: ["forAgent", "notForAgent", "approves", "failed"],
   access: { services: [WorkflowComments.WorkflowComments] },
   retries: RETRIES,

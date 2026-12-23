@@ -21,6 +21,14 @@ export const WORK_FOLDER = "."
  * into `work.json`. A report Check work sent back comes with why, from the task's notes.
  */
 export const work = step.agent({
+  activity: {
+    title: "Carry out the plan",
+    description: "Complete the approved work and record the result with a link.",
+    question: "Is the report ready?",
+    effects: [
+      { op: "action", resource: "workflow-diagram", name: "get" },
+    ],
+  },
   endStates: ["worked", "failed"],
   access: { services: [AgentRunner.AgentRunner, WorkflowComments.WorkflowComments] },
   retries: RETRIES,

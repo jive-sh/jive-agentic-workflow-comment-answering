@@ -1,6 +1,6 @@
 import { AgentRunner, FileStore, type GraphLine, type LineEnd, lineOutOfStep, Resources, type TaskFile, Tasks, type Travelled, WorkflowComments } from "@jive-sh/workflow-platform"
 import { Effect, Layer, Option, Schema } from "effect"
-import { commentAnswering } from "../generated/commentAnswering"
+import { commentAnswering as current } from "../generated/commentAnswering"
 import { STYLE_JUDGE } from "../steps/shared"
 import type { CommentFields } from "../task"
 
@@ -145,6 +145,7 @@ class MemoryFiles implements FileStore.IFileStore {
  * lost is run again, to show it writes nothing twice.
  */
 export const runTask = async (input: {
+  readonly workflow?: typeof current
   readonly comments: FakeComments
   readonly agent: ScriptedAgent
   /** The style judge; absent, one that passes every draft. */
@@ -156,6 +157,7 @@ export const runTask = async (input: {
   /** Runs before a step's code, as another task acting in between would. */
   readonly beforeStep?: (step: string) => void
 }) => {
+  const commentAnswering = input.workflow ?? current
   const files = new MemoryFiles()
   const layer = Layer.mergeAll(
     Layer.succeed(WorkflowComments.WorkflowComments, input.comments),

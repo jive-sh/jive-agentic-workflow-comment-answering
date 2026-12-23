@@ -10,6 +10,11 @@ import { readTaskFile, step, WORK_FILE, workReportOf } from "./shared"
  * `workProblems`.
  */
 export const checkWork = step.code({
+  activity: {
+    title: "Check the report",
+    description: "Verify that the report describes the result and links to it.",
+    question: "Does the report pass?",
+  },
   endStates: ["ok", "again", "givenUp"],
   access: { services: [FileStore.FileStore] },
   run: function* (task) {

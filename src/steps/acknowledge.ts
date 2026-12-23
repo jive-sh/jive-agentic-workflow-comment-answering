@@ -10,6 +10,15 @@ import { RETRIES, step } from "./shared"
  * and this one ends `alreadyApproved`.
  */
 export const acknowledge = step.code({
+  activity: {
+    title: "Acknowledge approval",
+    description: "Acknowledge a newly approved plan once.",
+    question: "Has work already started?",
+    effects: [
+      { op: "action", resource: "workflow-diagram", name: "get" },
+      { op: "action", resource: "workflow-diagram", name: "reply" },
+    ],
+  },
   endStates: ["acknowledged", "alreadyApproved", "failed"],
   access: { services: [WorkflowComments.WorkflowComments], tasks: { read: ["commentAnswering"], write: [] } },
   retries: RETRIES,

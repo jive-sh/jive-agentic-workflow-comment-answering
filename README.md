@@ -11,6 +11,15 @@ The organization lists the workflow's name from `jive-agentic-workflow-comment-a
 imports nothing, in its `installed.ts`, which its `convex.config.ts` installs the workflow's component by. It imports the
 definition from `jive-agentic-workflow-comment-answering/workflows` in its `installedWorkflows.ts`.
 
+The activity diagram distinguishes the code that validates a draft from the classifier that evaluates its style.
+The organization binds `styleJudge` to its classifier. The diagram shows the model only when the organization
+provides its public name and icon. Comments and reactions both start tasks, including approval of an existing plan.
+
+An organization still running 0.4.0 without a classifier can import `withoutStyleJudge` from the package root
+and install `withoutStyleJudge(commentAnswering.graph)`. The package pins the original 0.4.0 definition and
+keeps its worker, prompt, routes and package identity. Only the labels for its existing steps, outcomes and
+trigger come from the current diagram. Once the classifier is bound, install `commentAnswering` directly.
+
 ## The path of one comment
 
 ```mermaid

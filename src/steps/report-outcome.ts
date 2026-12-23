@@ -9,6 +9,14 @@ import { RETRIES, readTaskFile, step, WORK_FILE, workReportOf } from "./shared"
  * Check work's `workProblems`, so the conversation never says "working on it" for work that stopped.
  */
 export const reportOutcome = step.code({
+  activity: {
+    title: "Report the outcome",
+    description: "Update the acknowledgement with the result or the reason work stopped.",
+    question: "How did the work end?",
+    effects: [
+      { op: "action", resource: "workflow-diagram", name: "edit" },
+    ],
+  },
   endStates: ["done", "stopped", "failed"],
   access: { services: [WorkflowComments.WorkflowComments, FileStore.FileStore] },
   retries: RETRIES,

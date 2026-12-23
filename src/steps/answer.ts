@@ -23,6 +23,14 @@ const SENDS_BACK: ReadonlyArray<string> = ["checkReply", "checkStyle"]
  * plan into `reply.json`. A draft Check reply or Check style sent back comes with why, from the task's notes.
  */
 export const answer = step.agent({
+  activity: {
+    title: "Draft a reply",
+    description: "Write an answer or a plan using the conversation and the workflow diagram.",
+    question: "Is the draft ready?",
+    effects: [
+      { op: "action", resource: "workflow-diagram", name: "get" },
+    ],
+  },
   endStates: ["drafted", "failed"],
   access: { services: [AgentRunner.AgentRunner, WorkflowComments.WorkflowComments] },
   retries: RETRIES,

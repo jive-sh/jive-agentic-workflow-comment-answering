@@ -8,6 +8,16 @@ import { DRAFT_FILE, draftOf, RETRIES, readTaskFile, step } from "./shared"
  * again posts nothing more; then takes the agent's 👀 off the comment. The only writer of the agent's reply.
  */
 export const postReply = step.code({
+  activity: {
+    title: "Post the reply",
+    description: "Post the answer or plan once and remove the seen reaction.",
+    question: "What was posted?",
+    effects: [
+      { op: "action", resource: "workflow-diagram", name: "get" },
+      { op: "action", resource: "workflow-diagram", name: "reply" },
+      { op: "action", resource: "workflow-diagram", name: "react" },
+    ],
+  },
   endStates: ["answered", "planned", "failed"],
   access: { services: [WorkflowComments.WorkflowComments, FileStore.FileStore] },
   retries: RETRIES,

@@ -11,7 +11,7 @@
                   id="commentAnsweringDefinitions" targetNamespace="https://jive.sh/workflows">
   <bpmn:message id="commentMessage" name="a comment" />
   <bpmn:process id="commentAnswering" name="Comment answering" isExecutable="true" jive:export="commentAnswering" jive:module="./src/comment-answering.ts">
-    <bpmn:startEvent id="commentArrives" name="a comment or reaction arrives" jive:kind="task" jive:schema="commentTask">
+    <bpmn:startEvent id="commentArrives" name="a comment or reaction arrives" jive:kind="task" jive:schema="commentTask" jive:resource="workflow-diagram" jive:eventTypes="comment reaction">
       <bpmn:outgoing>toDecide</bpmn:outgoing>
       <bpmn:messageEventDefinition messageRef="commentMessage" />
     </bpmn:startEvent>
@@ -160,9 +160,9 @@
 
     <bpmn:sequenceFlow id="toDecide" sourceRef="commentArrives" targetRef="decide" />
     <bpmn:sequenceFlow id="fromDecide" sourceRef="decide" targetRef="decideEnds" />
-    <bpmn:sequenceFlow id="forAgent" name="forAgent" sourceRef="decideEnds" targetRef="markSeen" />
-    <bpmn:sequenceFlow id="notForAgent" name="notForAgent" sourceRef="decideEnds" targetRef="endIgnored" />
-    <bpmn:sequenceFlow id="approves" name="approves" sourceRef="decideEnds" targetRef="acknowledge" />
+    <bpmn:sequenceFlow id="forAgent" name="forAgent" sourceRef="decideEnds" targetRef="markSeen" jive:guard="Reply requested" />
+    <bpmn:sequenceFlow id="notForAgent" name="notForAgent" sourceRef="decideEnds" targetRef="endIgnored" jive:guard="No reply needed" />
+    <bpmn:sequenceFlow id="approves" name="approves" sourceRef="decideEnds" targetRef="acknowledge" jive:guard="Plan approved" />
     <bpmn:sequenceFlow id="decideFails" name="failed" sourceRef="decideEnds" targetRef="endFailed" />
     <bpmn:sequenceFlow id="fromMarkSeen" sourceRef="markSeen" targetRef="markSeenEnds" />
     <bpmn:sequenceFlow id="seen" name="seen" sourceRef="markSeenEnds" targetRef="draftJoin" />
@@ -172,30 +172,30 @@
     <bpmn:sequenceFlow id="drafted" name="drafted" sourceRef="answerEnds" targetRef="checkReply" />
     <bpmn:sequenceFlow id="answerFails" name="failed" sourceRef="answerEnds" targetRef="endFailed" />
     <bpmn:sequenceFlow id="fromCheckReply" sourceRef="checkReply" targetRef="checkReplyEnds" />
-    <bpmn:sequenceFlow id="ok" name="ok" sourceRef="checkReplyEnds" targetRef="checkStyle" />
-    <bpmn:sequenceFlow id="again" name="again" sourceRef="checkReplyEnds" targetRef="draftJoin" jive:limit="2" jive:giveUp="givenUp" />
-    <bpmn:sequenceFlow id="givenUp" name="givenUp" sourceRef="checkReplyEnds" targetRef="endUnanswered" />
+    <bpmn:sequenceFlow id="ok" name="ok" sourceRef="checkReplyEnds" targetRef="checkStyle" jive:guard="Draft verified" />
+    <bpmn:sequenceFlow id="again" name="again" sourceRef="checkReplyEnds" targetRef="draftJoin" jive:limit="2" jive:giveUp="givenUp" jive:guard="Revise the draft" />
+    <bpmn:sequenceFlow id="givenUp" name="givenUp" sourceRef="checkReplyEnds" targetRef="endUnanswered" jive:guard="Revision limit reached" />
     <bpmn:sequenceFlow id="fromCheckStyle" sourceRef="checkStyle" targetRef="checkStyleEnds" />
-    <bpmn:sequenceFlow id="styleOk" name="ok" sourceRef="checkStyleEnds" targetRef="postReply" />
-    <bpmn:sequenceFlow id="styleAgain" name="again" sourceRef="checkStyleEnds" targetRef="draftJoin" jive:limit="2" jive:giveUp="givenUp" />
-    <bpmn:sequenceFlow id="styleGivenUp" name="givenUp" sourceRef="checkStyleEnds" targetRef="endUnanswered" />
+    <bpmn:sequenceFlow id="styleOk" name="ok" sourceRef="checkStyleEnds" targetRef="postReply" jive:guard="Style approved" />
+    <bpmn:sequenceFlow id="styleAgain" name="again" sourceRef="checkStyleEnds" targetRef="draftJoin" jive:limit="2" jive:giveUp="givenUp" jive:guard="Revise the style" />
+    <bpmn:sequenceFlow id="styleGivenUp" name="givenUp" sourceRef="checkStyleEnds" targetRef="endUnanswered" jive:guard="Revision limit reached" />
     <bpmn:sequenceFlow id="checkStyleFails" name="failed" sourceRef="checkStyleEnds" targetRef="endFailed" />
     <bpmn:sequenceFlow id="fromPostReply" sourceRef="postReply" targetRef="postReplyEnds" />
     <bpmn:sequenceFlow id="answered" name="answered" sourceRef="postReplyEnds" targetRef="endAnswered" />
     <bpmn:sequenceFlow id="planned" name="planned" sourceRef="postReplyEnds" targetRef="endPlanned" />
     <bpmn:sequenceFlow id="postReplyFails" name="failed" sourceRef="postReplyEnds" targetRef="endFailed" />
     <bpmn:sequenceFlow id="fromAcknowledge" sourceRef="acknowledge" targetRef="acknowledgeEnds" />
-    <bpmn:sequenceFlow id="acknowledged" name="acknowledged" sourceRef="acknowledgeEnds" targetRef="workJoin" />
-    <bpmn:sequenceFlow id="alreadyApproved" name="alreadyApproved" sourceRef="acknowledgeEnds" targetRef="endAlreadyApproved" />
+    <bpmn:sequenceFlow id="acknowledged" name="acknowledged" sourceRef="acknowledgeEnds" targetRef="workJoin" jive:guard="New approval" />
+    <bpmn:sequenceFlow id="alreadyApproved" name="alreadyApproved" sourceRef="acknowledgeEnds" targetRef="endAlreadyApproved" jive:guard="Already acknowledged" />
     <bpmn:sequenceFlow id="acknowledgeFails" name="failed" sourceRef="acknowledgeEnds" targetRef="endFailed" />
     <bpmn:sequenceFlow id="toWork" sourceRef="workJoin" targetRef="work" />
     <bpmn:sequenceFlow id="fromWork" sourceRef="work" targetRef="workEnds" />
     <bpmn:sequenceFlow id="worked" name="worked" sourceRef="workEnds" targetRef="checkWork" />
     <bpmn:sequenceFlow id="workFails" name="failed" sourceRef="workEnds" targetRef="endFailed" />
     <bpmn:sequenceFlow id="fromCheckWork" sourceRef="checkWork" targetRef="checkWorkEnds" />
-    <bpmn:sequenceFlow id="workOk" name="ok" sourceRef="checkWorkEnds" targetRef="reportOutcome" />
-    <bpmn:sequenceFlow id="workAgain" name="again" sourceRef="checkWorkEnds" targetRef="workJoin" jive:limit="2" jive:giveUp="givenUp" />
-    <bpmn:sequenceFlow id="workGivenUp" name="givenUp" sourceRef="checkWorkEnds" targetRef="reportOutcome" />
+    <bpmn:sequenceFlow id="workOk" name="ok" sourceRef="checkWorkEnds" targetRef="reportOutcome" jive:guard="Report verified" />
+    <bpmn:sequenceFlow id="workAgain" name="again" sourceRef="checkWorkEnds" targetRef="workJoin" jive:limit="2" jive:giveUp="givenUp" jive:guard="Revise the report" />
+    <bpmn:sequenceFlow id="workGivenUp" name="givenUp" sourceRef="checkWorkEnds" targetRef="reportOutcome" jive:guard="Revision limit reached" />
     <bpmn:sequenceFlow id="fromReportOutcome" sourceRef="reportOutcome" targetRef="reportOutcomeEnds" />
     <bpmn:sequenceFlow id="done" name="done" sourceRef="reportOutcomeEnds" targetRef="endDone" />
     <bpmn:sequenceFlow id="stopped" name="stopped" sourceRef="reportOutcomeEnds" targetRef="endWorkStopped" />
