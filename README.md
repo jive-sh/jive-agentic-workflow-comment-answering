@@ -11,14 +11,35 @@ The organization lists the workflow's name from `jive-agentic-workflow-comment-a
 imports nothing, in its `installed.ts`, which its `convex.config.ts` installs the workflow's component by. It imports the
 definition from `jive-agentic-workflow-comment-answering/workflows` in its `installedWorkflows.ts`.
 
-The activity diagram distinguishes the code that validates a draft from the classifier that evaluates its style.
-The organization binds `styleJudge` to its classifier. The diagram shows the model only when the organization
-provides its public name and icon. Comments and reactions both start tasks, including approval of an existing plan.
+## Choosing a definition
 
-An organization still running 0.4.0 without a classifier can import `withoutStyleJudge` from the package root
-and install `withoutStyleJudge(commentAnswering.graph)`. The package pins the original 0.4.0 definition and
-keeps its worker, prompt, routes and package identity. Only the labels for its existing steps, outcomes and
-trigger come from the current diagram. Once the classifier is bound, install `commentAnswering` directly.
+The existing organization installs the nine-step definition. A verified draft goes straight to posting.
+It uses the original 0.4.0 worker, prompts, grants, retry limits and package identity. It has no model groups
+or classifier calls. The current diagram supplies the display text and identifies comments and reactions as inputs.
+
+```ts
+import { withoutStyleJudge } from "jive-agentic-workflow-comment-answering"
+import { commentAnswering } from "jive-agentic-workflow-comment-answering/workflows"
+
+export const workflows = [withoutStyleJudge(commentAnswering.graph)]
+```
+
+The ten-step `commentAnswering` export adds a style check before posting. Version 0.7.0 requires
+`@jive-sh/workflow-platform` 4 and declares the following resources for this export. An installer must bind
+each resource to a connector with the listed permission before installing the full definition.
+
+| Group | Resources in priority order | Model | Provider and type | Permission |
+| --- | --- | --- | --- | --- |
+| `drafting` | `writer1`, `writer2`, `writer3` | `claude-opus-5-5` | `agentic/generative-inference` | `generate` |
+| `drafting` | `writer4` | `gpt-6.2-sol` | `agentic/generative-inference` | `generate` |
+| `checking` | `styleJudge` | `jev-latest` | `classifier/classifier` | `classify` |
+
+Comment answering › Draft a reply and Comment answering › Carry out the plan use the first available writer
+in that order. Comment answering › Check style uses only the selected classifier. If none of a step's choices
+is available, its task waits. The diagram lists required models even before binding. A model name alone
+does not identify an account or show which model ran a previous task.
+
+The following diagram and step table describe the ten-step definition.
 
 ## The path of one comment
 
@@ -94,15 +115,16 @@ sequenceDiagram
 | Mark seen | code | Puts the agent's 👀 on the comment | `seen` |
 | Answer | agent | Drafts an answer, or a plan for any change, from the comment, its conversation and the graph of the version it is on, into `reply.json` | `drafted` |
 | Check reply | code | The verifier: one JSON answer or plan, not empty, at most 7,980 characters, not starting with 🤖 or the plan heading, never tagging `@clanker`. Sends the draft back with why on `again`, a line the diagram caps at 2 travels (`jive:limit`), so the third failed draft ends `givenUp` | `ok`, `again`, `givenUp` (end `unanswered`) |
-| Check style | code | Holds the draft to Alex's style guide (`STYLE_GUIDE` in `src/rules.ts`). Code sends back each bullet of more than 2 sentences. Jev, the organization's classifier bound to `styleJudge`, is asked in one request whether each part (a bullet, or a paragraph outside bullets) is something the person needs, reads plainly and links what it names, and whether the whole reply could be shorter (`src/style-questions.ts`). Sends the draft back with a reason per failure on `again`, capped at 2 travels, so the third failed draft ends `givenUp` | `ok`, `again`, `givenUp` (end `unanswered`) |
+| Check style | decision | Checks sentence counts in code and asks Jev whether each part is needed, reads plainly and links what it names, and whether the whole reply could be shorter (`src/style-questions.ts`). Returns a reason per failure. The third failed draft ends `givenUp`. | `ok`, `again`, `givenUp` (end `unanswered`) |
 | Post reply | code | Posts `🤖: <answer>` or `🤖: **Plan**` and the plan once, under the key `reply:<comment>`, then takes 👀 off | `answered`, `planned` |
 | Acknowledge | code | Posts "🤖: Plan is approved, working on it..." once per plan, under the key `ack:<plan>`. When it is already there and another task of this workflow recorded it, that task took the plan up | `acknowledged`, `alreadyApproved` |
 | Work | agent | Carries out exactly the approved plan in its working folder and reports what it did and a link where a person sees it, into `work.json` | `worked` |
 | Check work | code | The verifier of the report: one JSON object, a summary that isn't empty or too long and doesn't tag `@clanker`, and one https link. Sends it back with why on `again`, capped at 2 travels, so the third failed report ends `givenUp` | `ok`, `again`, `givenUp` |
 | Report outcome | code | Edits the acknowledgement into "🤖: Done in <link>" and what was done, or, after `givenUp`, into "🤖: I couldn't carry out the plan:" and why | `done`, `stopped` (end `workStopped`) |
 
-Each code and agent step except Check reply is tried three times, a minute apart, when its run fails (the server or
-the agent's provider unreachable), then ends at `failed`.
+All steps except Check reply and Check work allow three attempts a minute apart when a run fails, then end at
+`failed`. The revision loops have separate limits. The BPMN start event names the input queue. Each outcome's
+`name` is its stable ID and its `jive:guard` names the outgoing queue, including when two outcomes converge.
 
 ## Alex's rules, from skill-sync's comment watch
 
@@ -140,14 +162,16 @@ the agent's provider unreachable), then ends at `failed`.
   the plan changes), and how the result becomes a proposal people see wait on two decisions of Alex's: where the
   agent runs, and how a step reaches a connector. Until a worker with an agent takes the workflow's steps, its tasks
   wait at Decide.
-- **Binding the style judge.** Check style asks the classifier the organization binds to `styleJudge`; an organization
-  installs `jive-connector-typesafe`, connects a TypeSafe account and binds `styleJudge` to a model such as `jev-latest`.
-  Until it does, the organization refuses to start this workflow, naming the unbound resource.
 - **Other sources.** Google Docs subtabs, GitHub pull requests and Confluence pages, each through a connector the
   organization binds, join as more values of `source`.
 
 ## Developing
 
-`bun run compile` checks the diagram against the code and writes `src/generated/`. `bun run jive:cicd:audit` type-checks
-and runs the tests: `src/rules.test.ts` covers the rules, `src/style-questions.test.ts` what each of Jev's answers means, and `src/workflow.test.ts` runs comments through the compiled
-workflow on fakes of the services its steps declare (`src/testing/harness.ts`), with no server and no model.
+`bun run compile` checks the diagram against the code and writes `src/generated/`. Before compilation,
+`scripts/prepare-legacy.ts` copies the pinned 0.4.0 source and redirects only its platform imports to
+`workflow-platform-v1` (1.18.1). This keeps the original definition on its compatible platform even when
+the consuming organization installs version 4 at the package root.
+
+CI runs `bun run jive:cicd:build` before `bun run jive:cicd:audit`. The audit type-checks the package and
+scripts, runs both workflows with simulated services, and loads the built package's root, `/workflow-names`
+and `/workflows` exports in the same combination the organization uses. Tests make no model calls.

@@ -1,28 +1,85 @@
 /** One comment through the whole workflow, on fakes of the services its steps declare. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
-import { activityOfGraph, jev } from "@jive-sh/workflow-platform"
-import { commentAnswering } from "./generated/commentAnswering"
-import { commentAnswering as original } from "comment-answering-v04/workflows"
+import { activityOfGraph, firstAvailableModel, jev, problemsOf } from "@jive-sh/workflow-platform"
+import { commentAnswering } from "./generated/workflows"
+import { commentAnswering as original } from "./generated/v04/generated/workflows"
 import { withoutStyleJudge } from "./index"
 import { STYLE_JUDGE } from "./steps/shared"
 import { FakeComments, runTask, ScriptedAgent, ScriptedJev } from "./testing/harness"
 
 const ALEX = { kind: "person", account: "alex" } as const
 
-test("the diagram separates deterministic checks, writing and the installed classifier", () => {
+test("the diagram distinguishes unbound model requirements from connector display names", () => {
   const activity = activityOfGraph(commentAnswering.graph, { [STYLE_JUDGE]: jev })
   expect(activity.inputs).toMatchObject([{ name: "event", resource: "workflow-diagram", eventTypes: ["comment", "reaction"] }])
   const step = (id: string) => activity.steps.find(one => one.id === id)
   expect(step("answer")?.kind).toBe("agent")
   expect(step("checkReply")?.kind).toBe("code")
-  expect(step("checkStyle")).toMatchObject({ kind: "decision", models: [jev] })
-  expect(activityOfGraph(commentAnswering.graph).steps.find(one => one.id === "checkStyle")?.models).toEqual([])
+  expect(step("checkStyle")).toMatchObject({ kind: "decision", modelGroup: "checking", models: [{ ...jev, name: "jev-latest" }] })
+  const unbound = activityOfGraph(commentAnswering.graph)
+  expect(unbound.steps.find(one => one.id === "checkStyle")?.models).toEqual([{ kind: "classification", icon: "", name: "jev-latest" }])
+  expect(unbound.modelGroups?.["drafting"]?.choices).toEqual([
+    { icon: "", name: "claude-opus-5-5" }, { icon: "", name: "claude-opus-5-5" },
+    { icon: "", name: "claude-opus-5-5" }, { icon: "", name: "gpt-6.2-sol" },
+  ])
   expect(activity.edges.find(edge => edge.from === "checkStyle" && edge.to === "answer")?.guard).toBe("Revise the style")
   expect(step("reportOutcome")?.effects).toEqual([{ op: "action", resource: "workflow-diagram", name: "edit" }])
 })
 
+test("each compiled input and outcome has one named queue, including failures and retries", () => {
+  const { graph, runnableSteps } = commentAnswering
+  expect(problemsOf(graph)).toEqual([])
+  expect(graph.lines.find(line => "event" in line.from)?.guard).toBe("Comment or reaction received")
+  for (const step of graph.steps) {
+    expect(step.endStates.length).toBeGreaterThan(0)
+    for (const outcome of step.endStates) {
+      const lines = graph.lines.filter(({ from }) => "step" in from && from.step === step.id && from.endState === outcome)
+      expect(lines).toHaveLength(1)
+      expect(lines[0]!.guard).toBeTruthy()
+      expect(lines[0]!.guard).toBe(runnableSteps[step.id]!.outcomeLabels?.get(outcome))
+    }
+  }
+})
+
+test("only the two agents and the style decision receive model grants", () => {
+  const { graph, runnableSteps } = commentAnswering
+  expect(graph.steps).toHaveLength(10)
+  const writers = ["writer1", "writer2", "writer3", "writer4"]
+  for (const id of writers) {
+    expect(graph.resources?.[id]).toEqual({ provider: "agentic", type: "generative-inference", permissions: ["generate"] })
+  }
+  expect(graph.resources?.["styleJudge"]).toEqual({ provider: "classifier", type: "classifier", permissions: ["classify"] })
+  for (const step of graph.steps) {
+    const agent = step.id === "answer" || step.id === "work"
+    const group = agent ? "drafting" : step.id === "checkStyle" ? "checking" : undefined
+    const grants = agent ? writers : step.id === "checkStyle" ? ["styleJudge"] : undefined
+    expect(step.modelGroup).toBe(group)
+    expect(runnableSteps[step.id]!.modelGroup).toBe(group)
+    expect(step.access?.resources).toEqual(grants)
+    expect(runnableSteps[step.id]!.access.resources).toEqual(grants)
+  }
+})
+
 const answerJson = (text: string) => JSON.stringify({ kind: "answer", text })
+
+test("each agent uses the first eligible connector, including two connectors offering the same model", () => {
+  const { graph } = commentAnswering
+  for (const step of graph.steps.filter(step => step.kind === "agent")) {
+    const group = graph.modelGroups![step.modelGroup!]!
+    const available = new Set(["writer1", "writer2", "writer3", "writer4"])
+    const select = () => firstAvailableModel({
+      group,
+      resolve: ({ resource }) => ({ connector: `Fixture ${resource}`, icon: "", available: available.has(resource) }),
+    })
+    for (const resource of available) {
+      const model = resource === "writer4" ? "gpt-6.2-sol" : "claude-opus-5-5"
+      expect(select()).toMatchObject({ resource, model, connector: `Fixture ${resource}` })
+      available.delete(resource)
+    }
+    expect(select()).toBeNull()
+  }
+})
 
 test("the unbound workflow runs 0.4.0 unchanged with the shared diagram labels", async () => {
   const workflow = withoutStyleJudge(commentAnswering.graph)
@@ -31,6 +88,11 @@ test("the unbound workflow runs 0.4.0 unchanged with the shared diagram labels",
   expect(workflow.package).toBe(original.package)
   expect(workflow.package).toMatchObject({ value: { version: "0.4.0" } })
   const { title, steps, events, lines, ...graph } = workflow.graph
+  expect(problemsOf(workflow.graph)).toEqual([])
+  expect(steps).toHaveLength(9)
+  expect(workflow.graph.modelGroups).toBeUndefined()
+  expect(workflow.graph.resources).toBeUndefined()
+  expect(lines.find(line => "event" in line.from)?.guard).toBe("Comment or reaction received")
   expect({
     ...graph,
     steps: steps.map(({ activity, ...step }) => step),
@@ -49,10 +111,12 @@ test("the unbound workflow runs 0.4.0 unchanged with the shared diagram labels",
   const comment = comments.add({ author: ALEX, text: "What changed?" })
   const jev = new ScriptedJev()
   const agent = new ScriptedAgent(["invalid", answerJson("The limit changed.")])
-  const result = await runTask({ workflow, comments, agent, jev, fields: { source: "workflow-diagram", comment, event: "comment" } })
+  const result = await runTask({ workflow, comments, agent, jev, runTwice: "postReply", fields: { source: "workflow-diagram", comment, event: "comment" } })
   expect(result.trace).toEqual(["decide", "markSeen", "answer", "checkReply", "answer", "checkReply", "postReply"])
   expect(result.end).toBe("answered")
   expect(agent.asked[0]?.instructions).toContain("by its id in the graph")
+  expect(result.selections).toEqual([])
+  expect(comments.writes).toEqual([`react 👀 ${comment}`, "reply c2", `unreact 👀 ${comment}`])
   expect(jev.asked).toEqual([])
 })
 const planJson = (text: string) => JSON.stringify({ kind: "plan", text })
@@ -65,6 +129,10 @@ describe("a person's comment on a workflow element", () => {
     const done = await runTask({ comments, agent, fields: { source: "workflow-diagram", comment: asked, event: "comment" } })
     expect(done.trace).toEqual(["decide", "markSeen", "answer", "checkReply", "checkStyle", "postReply"])
     expect(done.end).toBe("answered")
+    expect(done.selections).toEqual([
+      { step: "answer", resource: "writer1", model: "claude-opus-5-5", connector: "Fixture writer1" },
+      { step: "checkStyle", resource: "styleJudge", model: "jev-latest", connector: "Fixture styleJudge" },
+    ])
     expect(comments.writes).toEqual([`react 👀 ${asked}`, "reply c2", `unreact 👀 ${asked}`])
     expect(comments.find("c2").text).toBe("🤖: Judge runs once per draft round.")
     expect(comments.find(asked).reactions).toEqual([])
@@ -134,8 +202,9 @@ describe("an approved plan", () => {
     const { comments, root } = withPlan()
     const yes = comments.add({ author: ALEX, text: "@clanker Yes.", conversation: root })
     const agent = new ScriptedAgent([DONE])
-    const done = await runTask({ comments, agent, fields: { source: "workflow-diagram", comment: yes, event: "comment" } })
+    const done = await runTask({ comments, agent, unavailable: ["writer1", "writer2", "writer3"], fields: { source: "workflow-diagram", comment: yes, event: "comment" } })
     expect(done.trace).toEqual(["decide", "acknowledge", "work", "checkWork", "reportOutcome"])
+    expect(done.selections).toEqual([{ step: "work", resource: "writer4", model: "gpt-6.2-sol", connector: "Fixture writer4" }])
     expect(done.end).toBe("done")
     expect(done.fields).toMatchObject({ plan: "c2", acknowledgement: "c4", workResult: "done" })
     expect(comments.writes).toEqual(["reply c4", "edit c4"])
@@ -239,6 +308,23 @@ describe("Check reply, the verifier", () => {
 describe("Check style, the style guide", () => {
   const ESSAY = "- Judge runs once per round. It reads the draft. Then it scores it."
   const SHORT = "- Judge runs once per round, [as its step says](https://jive.sh/judge)."
+
+  test("a missing classifier selection never calls a default resource", async () => {
+    const comments = new FakeComments()
+    const comment = comments.add({ author: ALEX, text: "Why?" })
+    const jev = new ScriptedJev()
+    const { runnableSteps } = commentAnswering
+    const workflow = {
+      ...commentAnswering,
+      runnableSteps: { ...runnableSteps, checkStyle: { ...runnableSteps["checkStyle"]!, modelGroup: undefined } },
+    }
+    await expect(runTask({
+      workflow, comments, jev, agent: new ScriptedAgent([answerJson(SHORT)]),
+      fields: { source: "workflow-diagram", comment, event: "comment" },
+    })).rejects.toBe("Check style requires a selected classifier")
+    expect(jev.asked).toEqual([])
+    expect(comments.writes).toEqual([`react 👀 ${comment}`])
+  })
 
   test("a draft that misses the guide goes back to Answer with a reason per failure, and the draft that meets it is posted", async () => {
     const comments = new FakeComments()

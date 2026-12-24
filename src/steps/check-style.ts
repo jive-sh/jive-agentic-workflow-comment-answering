@@ -1,4 +1,5 @@
 import { FileStore, Resources } from "@jive-sh/workflow-platform"
+import { Effect } from "effect"
 import { classifierClient } from "jive-abstract-resource-provider-classifier/client/index.ts"
 import { bulletProblems } from "../rules"
 import { styleProblems, styleQuestions } from "../style-questions"
@@ -12,6 +13,7 @@ import { DRAFT_FILE, draftOf, RETRIES, readTaskFile, STYLE_JUDGE, step } from ".
  * fails ends `givenUp`, and the comment is left unanswered.
  */
 export const checkStyle = step.code({
+  modelGroup: "checking",
   activity: {
     title: "Check style",
     description: "Check sentence counts and ask the configured classifier to evaluate the writing.",
@@ -22,12 +24,13 @@ export const checkStyle = step.code({
     ],
   },
   endStates: ["ok", "again", "givenUp", "failed"],
-  access: { services: [FileStore.FileStore, Resources.Resources], resources: [STYLE_JUDGE] },
+  access: { services: [FileStore.FileStore, Resources.Resources] },
   retries: RETRIES,
   run: function* (task) {
+    if (!task.modelChoice) return yield* Effect.fail("Check style requires a selected classifier")
     const draft = yield* draftOf(yield* readTaskFile({ files: task.files, name: DRAFT_FILE }))
     const text = draft.text.trim()
-    const judged = yield* classifierClient({ resource: STYLE_JUDGE }).ask({ state: { reply: text }, questions: styleQuestions(text) })
+    const judged = yield* classifierClient({ resource: task.modelChoice.resource }).ask({ state: { reply: text }, questions: styleQuestions(text) })
     const problems = [...bulletProblems(text), ...styleProblems({ text, answers: judged.answers })]
     if (problems.length === 0) return { endState: "ok" as const }
     return { endState: "again" as const, note: problems.join("; ") }

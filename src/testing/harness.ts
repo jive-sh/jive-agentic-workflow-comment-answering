@@ -1,4 +1,4 @@
-import { AgentRunner, FileStore, type GraphLine, type LineEnd, lineOutOfStep, Resources, type TaskFile, Tasks, type Travelled, WorkflowComments } from "@jive-sh/workflow-platform"
+import { AgentRunner, FileStore, firstAvailableModel, type GraphLine, type LineEnd, lineOutOfStep, Resources, type SelectedModel, type TaskFile, Tasks, type Travelled, WorkflowComments } from "@jive-sh/workflow-platform"
 import { Effect, Layer, Option, Schema } from "effect"
 import { commentAnswering as current } from "../generated/commentAnswering"
 import { STYLE_JUDGE } from "../steps/shared"
@@ -148,6 +148,8 @@ export const runTask = async (input: {
   readonly workflow?: typeof current
   readonly comments: FakeComments
   readonly agent: ScriptedAgent
+  /** The fixture grants every declared choice except those listed here. */
+  readonly unavailable?: readonly string[]
   /** The style judge; absent, one that passes every draft. */
   readonly jev?: ScriptedJev
   readonly fields: Pick<CommentFields, "source" | "comment" | "event">
@@ -176,18 +178,33 @@ export const runTask = async (input: {
   let taskFiles: Array<TaskFile> = []
   const notes: Array<{ workflow: string; step: string; note: string; at: number }> = []
   const trace: Array<string> = []
+  const selections: Array<{ step: string } & SelectedModel> = []
   const lines: ReadonlyArray<GraphLine> = commentAnswering.graph.lines
   let at: LineEnd = lines.find((line) => "event" in line.from)!.to
   let travelled: Travelled = []
   for (let turn = 0; turn < 50 && "step" in at; turn++) {
     const name: string = at.step
     const step = commentAnswering.runnableSteps[name]!
+    const group = step.modelGroup === undefined ? undefined : commentAnswering.graph.modelGroups?.[step.modelGroup]
+    if (step.modelGroup !== undefined && !group) throw new Error(`Missing model group for ${name}`)
+    const selected = group && firstAvailableModel({
+      group,
+      resolve: ({ resource }) => step.access.resources?.includes(resource)
+        ? { icon: "", connector: `Fixture ${resource}`, available: !input.unavailable?.includes(resource) }
+        : undefined,
+    })
+    if (selected === null) throw new Error(`No eligible model for ${name}`)
+    const modelChoice = selected && { resource: selected.resource, model: selected.model, connector: selected.connector }
+    if (modelChoice) selections.push({ step: name, ...modelChoice })
     trace.push(name)
     input.beforeStep?.(name)
     const run = (): Promise<{ endState: string; fields?: Partial<CommentFields>; files?: ReadonlyArray<{ name: string; bytes: Uint8Array }>; note?: string }> =>
       Effect.runPromise(
         Effect.provide(
-          Effect.gen(() => step.run({ taskId: "task-1", fields, files: taskFiles, notes, lastFingerprint: Option.none() })),
+          Effect.gen(() => step.run({
+            taskId: "task-1", fields, files: taskFiles, notes, lastFingerprint: Option.none(),
+            ...(modelChoice && { modelChoice }),
+          })),
           layer,
         ) as Effect.Effect<{ endState: string; fields?: Partial<CommentFields>; files?: ReadonlyArray<{ name: string; bytes: Uint8Array }>; note?: string }, unknown, never>,
       )
@@ -206,5 +223,5 @@ export const runTask = async (input: {
     at = next.value.line.to
   }
   if (!("end" in at)) throw new Error("the task never ended")
-  return { end: at.end, trace, fields, notes }
+  return { end: at.end, trace, fields, notes, selections }
 }

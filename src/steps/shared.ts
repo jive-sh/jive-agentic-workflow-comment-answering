@@ -1,10 +1,10 @@
 import { FileStore, Workflow } from "@jive-sh/workflow-platform"
 import { Effect, Schema } from "effect"
 import type { Draft, WorkReport } from "../rules"
-import { commentTask } from "../task"
+import { commentAnswering } from "../comment-answering"
 
 /** The steps' builder: it types each step's run by the services its `access` lists. */
-export const step = Workflow.stepsOf(commentTask)
+export const step = Workflow.stepsOf(commentAnswering.task, commentAnswering.modelGroups)
 
 /**
  * How a run that fails (the organization's server or the agent's provider unreachable) is tried again before it parks
@@ -16,7 +16,7 @@ export const DRAFT_FILE = "reply.json"
 export const WORK_FILE = "work.json"
 
 /** The classifier Check style asks, by the name the workflow declares it under; the organization binds it to a model. */
-export const STYLE_JUDGE = "styleJudge"
+export const STYLE_JUDGE = commentAnswering.modelGroups.checking.choices[0].resource
 
 const DraftJson = Schema.fromJsonString(Schema.Struct({ kind: Schema.Literals(["answer", "plan"]), text: Schema.String }))
 

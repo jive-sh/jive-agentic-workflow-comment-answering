@@ -1,18 +1,38 @@
-import type { ResourceDeclaration } from "@jive-sh/workflow-platform"
-import { STYLE_JUDGE } from "./steps/shared"
+import type { ModelGroups } from "@jive-sh/workflow-platform"
 import { commentTask } from "./task"
 
-const styleJudge = { provider: "classifier", type: "classifier", permissions: ["classify"] } satisfies ResourceDeclaration
+const writer = { provider: "agentic", type: "generative-inference", permissions: ["generate"] } as const
+const resources = {
+  writer1: writer,
+  writer2: writer,
+  writer3: writer,
+  writer4: writer,
+  styleJudge: { provider: "classifier", type: "classifier", permissions: ["classify"] },
+} as const
 
-/**
- * The workflow's settings; its flow is workflows/comment-answering.bpmn. One agent and one code step run at once to
- * start: each comment needs one agent run, and a second comment waits in Answer's queue rather than starting a run that
- * can't progress. It declares the classifier Check style asks, which the organization binds to a model such as
- * TypeSafe's Jev.
- */
+/** Only the ten-step definition requires these resources. The installer supplies each connector binding. */
+const modelGroups = {
+  drafting: {
+    kind: "agent",
+    title: "Replies and approved work",
+    choices: [
+      { resource: "writer1", model: "claude-opus-5-5" },
+      { resource: "writer2", model: "claude-opus-5-5" },
+      { resource: "writer3", model: "claude-opus-5-5" },
+      { resource: "writer4", model: "gpt-6.2-sol" },
+    ],
+  },
+  checking: {
+    kind: "decision",
+    title: "Style review",
+    choices: [{ resource: "styleJudge", model: "jev-latest" }],
+  },
+} as const satisfies ModelGroups<typeof resources>
+
 export const commentAnswering = {
   task: commentTask,
   endStates: ["answered", "planned", "ignored", "done", "workStopped", "alreadyApproved", "unanswered", "failed"],
   budgets: { agents: 1, cpu: 1 },
-  resources: { [STYLE_JUDGE]: styleJudge },
+  resources,
+  modelGroups,
 } as const

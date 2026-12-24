@@ -2,17 +2,18 @@
   "$schema": "./package.schema.json",
   "name": "jive-agentic-workflow-comment-answering",
   "description": "The comment answering workflow: a comment left on a workflow diagram element becomes a task; the agent answers it or posts a plan, and the reply is posted once.",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "license": "MIT",
   "type": "module",
   "scripts": {
     "jive:cicd:get-config": "jive-agentic-workflow cicd get-config",
-    "jive:cicd:build": "jive-agentic-workflow cicd build",
-    "jive:cicd:audit": "tsc --noEmit -p tsconfig.json && bun test src",
+    "jive:cicd:build": "bun run prepare:legacy && jive-agentic-workflow cicd build",
+    "jive:cicd:audit": "tsc --noEmit -p tsconfig.audit.json && bun test src scripts",
     "jive:cicd:deploy:plan": "jive-agentic-workflow cicd deploy-plan",
     "jive:cicd:upload-artifacts": "jive-agentic-workflow cicd upload-artifacts",
     "jive:cicd:deploy": "jive-agentic-workflow cicd deploy",
-    "compile": "jive-agentic-workflow compile"
+    "prepare:legacy": "bun scripts/prepare-legacy.ts",
+    "compile": "bun run prepare:legacy && jive-agentic-workflow compile"
   },
   "publishConfig": {
     "access": "public",
@@ -45,19 +46,21 @@
     }
   },
   "peerDependencies": {
-    "@jive-sh/workflow-platform": "^2.7.0",
+    "@jive-sh/workflow-platform": "^4.0.0",
     "effect": "^4.1.7"
   },
   "devDependencies": {
-    "@jive-sh/workflow-platform": "2.7.0",
+    "@effect/platform-bun": "4.1.7",
+    "@jive-sh/workflow-platform": "4.0.0",
     "@types/bun": "^1.4.5",
+    "comment-answering-v04": "npm:jive-agentic-workflow-comment-answering@0.4.0",
     "convex": "^1.51.0",
     "effect": "4.1.7",
-    "jive-abstract-agentic-workflow": "0.7.0",
+    "jive-abstract-agentic-workflow": "0.8.0",
     "typescript": "^5.9.3"
   },
   "dependencies": {
-    "comment-answering-v04": "npm:jive-agentic-workflow-comment-answering@0.4.0",
-    "jive-abstract-resource-provider-classifier": "0.2.0"
+    "jive-abstract-resource-provider-classifier": "0.2.1",
+    "workflow-platform-v1": "npm:@jive-sh/workflow-platform@1.18.1"
   }
 }
