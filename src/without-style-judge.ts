@@ -1,8 +1,8 @@
-import { sameStart, type WorkflowGraph } from "@jive-sh/workflow-platform"
-import { Array, Option, pipe } from "effect"
-import { commentAnswering as original } from "./generated/v04/generated/workflows"
+import { sameStart, type WorkflowGraph } from "@jive-sh/workflow-platform";
+import { Array, Option, pipe } from "effect";
+import { commentAnswering as original } from "./generated/v04/generated/workflows";
 
-type InstalledWorkflow = Omit<typeof original, "graph"> & { readonly graph: WorkflowGraph }
+type InstalledWorkflow = Omit<typeof original, "graph"> & { readonly graph: WorkflowGraph };
 
 /**
  * Install the published 0.4.0 worker, prompt, graph and provenance without any model requirements.
@@ -13,14 +13,17 @@ export const withoutStyleJudge = (diagram: WorkflowGraph): InstalledWorkflow => 
   const maybeSource = pipe(
     Array.findFirst(diagram.events, (event) => event.kind === "task"),
     Option.flatMap((event) => Option.fromUndefinedOr(event.source)),
-  )
+  );
   return {
     ...original,
     graph: {
       ...original.graph,
       ...Option.match(Option.fromUndefinedOr(diagram.title), { onNone: () => ({}), onSome: (title) => ({ title }) }),
       events: original.graph.events.map((event) =>
-        Option.match(Option.filter(maybeSource, () => event.kind === "task"), { onNone: () => event, onSome: (source) => ({ ...event, source }) }),
+        Option.match(
+          Option.filter(maybeSource, () => event.kind === "task"),
+          { onNone: () => event, onSome: (source) => ({ ...event, source }) },
+        ),
       ),
       steps: original.graph.steps.map((step) =>
         pipe(
@@ -37,5 +40,5 @@ export const withoutStyleJudge = (diagram: WorkflowGraph): InstalledWorkflow => 
         ),
       ),
     },
-  }
-}
+  };
+};

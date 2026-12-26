@@ -14,122 +14,136 @@ import {
   type Travelled,
   WorkflowComments,
   type WorkflowGraph,
-} from "@jive-sh/workflow-platform"
-import { Array, Effect, Layer, Option, pipe, Record, Schema, Struct } from "effect"
-import { STYLE_JUDGE } from "../steps/shared"
+} from "@jive-sh/workflow-platform";
+import { Array, Effect, Layer, Option, pipe, Record, Schema, Struct } from "effect";
+import { STYLE_JUDGE } from "../steps/shared";
 
-type Comment = WorkflowComments.WorkflowComment
-type StoredComment = Comment & { readonly conversation: string; readonly maybeKey: Option.Option<string> }
+type Comment = WorkflowComments.WorkflowComment;
+type StoredComment = Comment & { readonly conversation: string; readonly maybeKey: Option.Option<string> };
 
 /**
  * A source's comments in memory, behaving as the organization's server does: one reply per conversation and key, a
  * reaction put on or taken off once, and an edit only of the agent's own reply. It records every write.
  */
 export class FakeComments implements WorkflowComments.IWorkflowComments {
-  readonly comments: Array<StoredComment> = []
-  readonly writes: Array<string> = []
-  private next = 1
+  readonly comments: Array<StoredComment> = [];
+  readonly writes: Array<string> = [];
+  private next = 1;
 
-  constructor(readonly place = { workflow: "skillRefinement", version: { kind: "current" } as const, element: "step:judge", link: "https://jive.sh/comments", graph: { name: "skillRefinement" } }) {}
+  constructor(
+    readonly place = {
+      workflow: "skillRefinement",
+      version: { kind: "current" } as const,
+      element: "step:judge",
+      link: "https://jive.sh/comments",
+      graph: { name: "skillRefinement" },
+    },
+  ) {}
 
   /** A person's comment, or an agent's post, that starts a conversation of its own. */
   add(input: { readonly author: Comment["author"]; readonly text: string }): string {
-    return this.addTo({ ...input, conversation: `c${this.next}` })
+    return this.addTo({ ...input, conversation: `c${this.next}` });
   }
 
   /** The same in the conversation that `conversation` started. */
   addTo(input: { readonly author: Comment["author"]; readonly text: string; readonly conversation: string }): string {
-    return this.store({ ...input, maybeKey: Option.none() })
+    return this.store({ ...input, maybeKey: Option.none() });
   }
 
   private store(input: Pick<StoredComment, "author" | "text" | "conversation" | "maybeKey">): string {
-    const id = `c${this.next++}`
-    this.comments.push({ ...input, id, createdAt: this.next, reactions: [] })
-    return id
+    const id = `c${this.next++}`;
+    this.comments.push({ ...input, id, createdAt: this.next, reactions: [] });
+    return id;
   }
 
   personReacts(input: { readonly comment: string; readonly emoji: string }) {
-    this.reactBy({ ...input, by: { kind: "person", account: "member" } })
+    this.reactBy({ ...input, by: { kind: "person", account: "member" } });
   }
 
   reactBy({ comment: id, ...reaction }: { readonly comment: string } & WorkflowComments.CommentReaction) {
-    const comment = this.find(id)
-    this.replace({ ...comment, reactions: [...comment.reactions, reaction] })
+    const comment = this.find(id);
+    this.replace({ ...comment, reactions: [...comment.reactions, reaction] });
   }
 
   find(id: string) {
-    return Option.getOrThrowWith(Array.findFirst(this.comments, (one) => one.id === id), () => new Error(`no comment ${id}`))
+    return Option.getOrThrowWith(
+      Array.findFirst(this.comments, (one) => one.id === id),
+      () => new Error(`no comment ${id}`),
+    );
   }
 
   private replace(comment: StoredComment) {
-    this.comments[this.comments.findIndex((one) => one.id === comment.id)] = comment
+    this.comments[this.comments.findIndex((one) => one.id === comment.id)] = comment;
   }
 
   *get(input: { readonly comment: string }) {
-    const comment = this.find(input.comment)
-    const strip = (stored: StoredComment): Comment => Struct.omit(stored, ["conversation", "maybeKey"])
+    const comment = this.find(input.comment);
+    const strip = (stored: StoredComment): Comment => Struct.omit(stored, ["conversation", "maybeKey"]);
     return {
       place: this.place,
       conversation: comment.conversation,
       comment: strip(comment),
       comments: this.comments.filter((one) => one.conversation === comment.conversation).map(strip),
-    }
+    };
   }
 
   *react(input: { readonly comment: string; readonly agent: string; readonly emoji: string; readonly on: boolean }) {
-    const comment = this.find(input.comment)
-    const has = comment.reactions.some((r) => r.emoji === input.emoji && r.by.kind === "agent" && r.by.agent === input.agent)
-    if (has === input.on) return
-    this.writes.push(`${input.on ? "react" : "unreact"} ${input.emoji} ${input.comment}`)
+    const comment = this.find(input.comment);
+    const has = comment.reactions.some((r) => r.emoji === input.emoji && r.by.kind === "agent" && r.by.agent === input.agent);
+    if (has === input.on) return;
+    this.writes.push(`${input.on ? "react" : "unreact"} ${input.emoji} ${input.comment}`);
     this.replace({
       ...comment,
       reactions: input.on
         ? [...comment.reactions, { emoji: input.emoji, by: { kind: "agent", agent: input.agent } }]
         : comment.reactions.filter((r) => !(r.emoji === input.emoji && r.by.kind === "agent" && r.by.agent === input.agent)),
-    })
+    });
   }
 
   *reply(input: { readonly conversation: string; readonly agent: string; readonly text: string; readonly key: string }) {
-    const maybeBefore = Array.findFirst(this.comments, (one) => one.conversation === input.conversation && Option.contains(one.maybeKey, input.key))
-    if (Option.isSome(maybeBefore)) return { comment: maybeBefore.value.id, created: false }
-    const author = { kind: "agent", agent: input.agent, workflow: "commentAnswering", run: "run" } as const
-    const id = this.store({ author, text: input.text, conversation: input.conversation, maybeKey: Option.some(input.key) })
-    this.writes.push(`reply ${id}`)
-    return { comment: id, created: true }
+    const maybeBefore = Array.findFirst(this.comments, (one) => one.conversation === input.conversation && Option.contains(one.maybeKey, input.key));
+    if (Option.isSome(maybeBefore)) return { comment: maybeBefore.value.id, created: false };
+    const author = { kind: "agent", agent: input.agent, workflow: "commentAnswering", run: "run" } as const;
+    const id = this.store({ author, text: input.text, conversation: input.conversation, maybeKey: Option.some(input.key) });
+    this.writes.push(`reply ${id}`);
+    return { comment: id, created: true };
   }
 
   *edit(input: { readonly comment: string; readonly text: string }): Effect.fn.Return<void, WorkflowComments.WorkflowCommentsCallFailed> {
-    const comment = this.find(input.comment)
-    if (comment.author.kind !== "agent") return yield* Effect.fail(new WorkflowComments.WorkflowCommentsCallFailed({ call: "edit", cause: "not the agent's" }))
-    this.writes.push(`edit ${input.comment}`)
-    this.replace({ ...comment, text: input.text, editedAt: this.next++ })
+    const comment = this.find(input.comment);
+    if (comment.author.kind !== "agent") return yield* Effect.fail(new WorkflowComments.WorkflowCommentsCallFailed({ call: "edit", cause: "not the agent's" }));
+    this.writes.push(`edit ${input.comment}`);
+    this.replace({ ...comment, text: input.text, editedAt: this.next++ });
   }
 }
 
 /** What a scripted fake gives its `call`th call, counted from 1: the next entry of its script, or the last one from then on. */
-const scripted = <A>({ script, call }: { readonly script: ReadonlyArray<A>; readonly call: number }) => Array.get(script, Math.min(call, script.length) - 1)
+const scripted = <A>({ script, call }: { readonly script: ReadonlyArray<A>; readonly call: number }) => Array.get(script, Math.min(call, script.length) - 1);
 
 /** An agent that answers each call with the next of `outputs`, recording what it was asked. One with no outputs answers nothing. */
 export class ScriptedAgent implements AgentRunner.IAgentRunner {
-  readonly asked: Array<AgentRunner.AgentRunInput> = []
+  readonly asked: Array<AgentRunner.AgentRunInput> = [];
   constructor(private readonly outputs: ReadonlyArray<string>) {}
   *run(input: AgentRunner.AgentRunInput) {
-    this.asked.push(input)
-    const output = yield* Effect.fromOption(scripted({ script: this.outputs, call: this.asked.length }), () => new AgentRunner.AgentRunFailed({ cause: "no output is scripted" }))
+    this.asked.push(input);
+    const output = yield* Effect.fromOption(
+      scripted({ script: this.outputs, call: this.asked.length }),
+      () => new AgentRunner.AgentRunFailed({ cause: "no output is scripted" }),
+    );
     return {
       output,
       agent: "scripted",
       transcript: { name: "transcript.json", ref: "t" },
       stoppedAtTurnLimit: false,
       spend: { fresh: 0, cacheWrite: 0, cacheRead: 0, output: 0, requests: 1, costUsd: 0 },
-    }
+    };
   }
 }
 
 const ClassifyArguments = Schema.Struct({
   state: Schema.Unknown,
   questions: Schema.Record(Schema.String, Schema.Struct({ criteria: Schema.Record(Schema.String, Schema.Unknown) })),
-})
+});
 
 /**
  * The organization's classifier as a step's `Resources` reaches it: each `classifiers.classify` call answers every
@@ -138,53 +152,56 @@ const ClassifyArguments = Schema.Struct({
  * It records each call's arguments.
  */
 export class ScriptedJev implements Resources.IResources {
-  readonly asked: Array<typeof ClassifyArguments.Type> = []
+  readonly asked: Array<typeof ClassifyArguments.Type> = [];
   constructor(private readonly failing: ReadonlyArray<Readonly<Record<string, string>>> = []) {}
   *call(input: Parameters<Resources.IResources["call"]>[0]) {
-    const refusal = (cause: unknown) => new Resources.ResourceCallFailed({ resource: input.resource, call: `${input.module}.${input.function}`, cause })
+    const refusal = (cause: unknown) => new Resources.ResourceCallFailed({ resource: input.resource, call: `${input.module}.${input.function}`, cause });
     if (input.resource !== STYLE_JUDGE || input.module !== "classifiers" || input.function !== "classify") {
-      return yield* Effect.fail(refusal("not the style judge's classify"))
+      return yield* Effect.fail(refusal("not the style judge's classify"));
     }
-    const { args } = yield* pipe(Schema.decodeUnknownEffect(Schema.Struct({ args: ClassifyArguments }))(input), Effect.mapError(refusal))
-    this.asked.push(args)
-    const failing = Option.getOrElse(scripted({ script: this.failing, call: this.asked.length }), (): Readonly<Record<string, string>> => ({}))
+    const { args } = yield* pipe(Schema.decodeUnknownEffect(Schema.Struct({ args: ClassifyArguments }))(input), Effect.mapError(refusal));
+    this.asked.push(args);
+    const failing = Option.getOrElse(scripted({ script: this.failing, call: this.asked.length }), (): Readonly<Record<string, string>> => ({}));
     const answers = Record.map(args.questions, ({ criteria }, key) => {
-      const labels = Object.keys(criteria)
-      const choice = Option.getOrThrow(Option.orElse(Record.get(failing, key), () => Array.head(labels)))
-      return { choice, confidence: 0.9, probabilities: Object.fromEntries(labels.map((label) => [label, label === choice ? 0.9 : 0.1 / (labels.length - 1)])) }
-    })
-    return { status: "classified", answers, model: "jev-scripted", inputTokens: 1, outputTokens: 1 }
+      const labels = Object.keys(criteria);
+      const choice = Option.getOrThrow(Option.orElse(Record.get(failing, key), () => Array.head(labels)));
+      return { choice, confidence: 0.9, probabilities: Object.fromEntries(labels.map((label) => [label, label === choice ? 0.9 : 0.1 / (labels.length - 1)])) };
+    });
+    return { status: "classified", answers, model: "jev-scripted", inputTokens: 1, outputTokens: 1 };
   }
 }
 
 /** The organization's file store in memory. */
 export class MemoryFiles implements FileStore.IFileStore {
-  private readonly bytes = new Map<string, Uint8Array>()
+  private readonly bytes = new Map<string, Uint8Array>();
   private next = 1;
   *write(input: { readonly name: string; readonly bytes: Uint8Array }) {
-    const ref = `f${this.next++}`
-    this.bytes.set(ref, input.bytes)
-    return { name: input.name, ref }
+    const ref = `f${this.next++}`;
+    this.bytes.set(ref, input.bytes);
+    return { name: input.name, ref };
   }
   *read(file: TaskFile) {
-    return yield* Effect.fromOption(Option.fromUndefinedOr(this.bytes.get(file.ref)), () => new FileStore.FileStoreError({ file: file.name, cause: "missing" }))
+    return yield* Effect.fromOption(
+      Option.fromUndefinedOr(this.bytes.get(file.ref)),
+      () => new FileStore.FileStoreError({ file: file.name, cause: "missing" }),
+    );
   }
 }
 
 /** What the organization gives the steps of one workflow. */
 interface Organization {
-  readonly comments: FakeComments
-  readonly agent: ScriptedAgent
+  readonly comments: FakeComments;
+  readonly agent: ScriptedAgent;
   /** The style judge. */
-  readonly jev: ScriptedJev
-  readonly files: MemoryFiles
+  readonly jev: ScriptedJev;
+  readonly files: MemoryFiles;
   /** The workflow's other tasks, as `Tasks.find` reads them: each matched by every field its `where` names. */
-  readonly otherTasks: () => ReadonlyArray<Tasks.FoundTask>
+  readonly otherTasks: () => ReadonlyArray<Tasks.FoundTask>;
 }
-type Services = WorkflowComments.WorkflowComments | AgentRunner.AgentRunner | FileStore.FileStore | Resources.Resources | Tasks.Tasks
+type Services = WorkflowComments.WorkflowComments | AgentRunner.AgentRunner | FileStore.FileStore | Resources.Resources | Tasks.Tasks;
 
-const StoredFields = Schema.Record(Schema.String, Schema.Unknown)
-type StoredFields = typeof StoredFields.Type
+const StoredFields = Schema.Record(Schema.String, Schema.Unknown);
+type StoredFields = typeof StoredFields.Type;
 
 const servicesOf = (organization: Organization) =>
   Layer.mergeAll(
@@ -194,28 +211,28 @@ const servicesOf = (organization: Organization) =>
     Layer.succeed(Resources.Resources, organization.jev),
     Layer.succeed(Tasks.Tasks, {
       *find(query) {
-        const where = Option.getOrElse(Option.fromUndefinedOr(query.where), (): StoredFields => ({}))
+        const where = Option.getOrElse(Option.fromUndefinedOr(query.where), (): StoredFields => ({}));
         const isFound = (one: Tasks.FoundTask) => {
-          const fields = Schema.decodeUnknownSync(StoredFields)(one.fields)
-          return Object.entries(where).every(([key, value]) => Option.contains(Record.get(fields, key), value))
-        }
-        return organization.otherTasks().filter(isFound).slice(0, query.limit)
+          const fields = Schema.decodeUnknownSync(StoredFields)(one.fields);
+          return Object.entries(where).every(([key, value]) => Option.contains(Record.get(fields, key), value));
+        };
+        return organization.otherTasks().filter(isFound).slice(0, query.limit);
       },
     }),
-  )
+  );
 
 /** A task as Convex keeps it between two steps: its fields as JSON, encoded by the workflow's task schema. */
 export interface StoredTask {
-  readonly fields: StoredFields
-  readonly files: ReadonlyArray<TaskFile>
-  readonly notes: ReadonlyArray<TaskNote>
+  readonly fields: StoredFields;
+  readonly files: ReadonlyArray<TaskFile>;
+  readonly notes: ReadonlyArray<TaskNote>;
 }
 
 /** What running a compiled workflow takes of it. `Fields` is a task as its steps see it. */
 interface RunnableWorkflow<Fields> {
-  readonly graph: WorkflowGraph
-  readonly task: { readonly fields: Schema.Codec<Fields, TaskSchema.FieldsSchema["Encoded"]> }
-  readonly runnableSteps: Readonly<Record<string, RunnableStep<Fields, string, Services>>>
+  readonly graph: WorkflowGraph;
+  readonly task: { readonly fields: Schema.Codec<Fields, TaskSchema.FieldsSchema["Encoded"]> };
+  readonly runnableSteps: Readonly<Record<string, RunnableStep<Fields, string, Services>>>;
 }
 
 /**
@@ -223,18 +240,18 @@ interface RunnableWorkflow<Fields> {
  * schema, lays the fields the step changed over them, encodes them all again and keeps the files the step wrote.
  */
 export const runStep = <Fields extends object>(input: {
-  readonly workflow: RunnableWorkflow<Fields>
-  readonly organization: Organization
-  readonly step: string
-  readonly task: StoredTask
-  readonly maybeModelChoice: Option.Option<SelectedModel>
+  readonly workflow: RunnableWorkflow<Fields>;
+  readonly organization: Organization;
+  readonly step: string;
+  readonly task: StoredTask;
+  readonly maybeModelChoice: Option.Option<SelectedModel>;
 }) =>
   pipe(
     Effect.gen(function* () {
-      const { task } = input
-      const step = yield* Effect.fromOption(Record.get(input.workflow.runnableSteps, input.step))
-      const schema = input.workflow.task.fields
-      const fields = yield* Schema.decodeUnknownEffect(schema)(task.fields)
+      const { task } = input;
+      const step = yield* Effect.fromOption(Record.get(input.workflow.runnableSteps, input.step));
+      const schema = input.workflow.task.fields;
+      const fields = yield* Schema.decodeUnknownEffect(schema)(task.fields);
       const outcome = yield* Effect.gen(() =>
         step.run({
           taskId: "task-1",
@@ -244,22 +261,22 @@ export const runStep = <Fields extends object>(input: {
           lastFingerprint: Option.none(),
           ...Option.match(input.maybeModelChoice, { onNone: () => ({}), onSome: (modelChoice) => ({ modelChoice }) }),
         }),
-      )
+      );
       const stored = yield* Option.match(Option.fromUndefinedOr(outcome.fields), {
         onNone: () => Effect.succeed(task.fields),
         onSome: (changed) => Effect.flatMap(Schema.encodeUnknownEffect(schema)({ ...fields, ...changed }), Schema.decodeUnknownEffect(StoredFields)),
-      })
-      const written = Option.getOrElse(Option.fromUndefinedOr(outcome.files), () => [])
-      const files = yield* Effect.forEach(written, (file) => Effect.gen(() => input.organization.files.write(file)))
+      });
+      const written = Option.getOrElse(Option.fromUndefinedOr(outcome.files), () => []);
+      const files = yield* Effect.forEach(written, (file) => Effect.gen(() => input.organization.files.write(file)));
       return {
         endState: outcome.endState,
         maybeNote: Option.fromUndefinedOr(outcome.note),
         fields: stored,
         files: [...task.files.filter((file) => !files.some(({ name }) => name === file.name)), ...files],
-      }
+      };
     }),
     Effect.provide(servicesOf(input.organization)),
-  )
+  );
 
 /** The settings of a run that most tests leave as they are. */
 export const RUN_DEFAULTS = {
@@ -270,59 +287,66 @@ export const RUN_DEFAULTS = {
   otherTasks: () => [],
   /** Runs before a step's code, as another task acting in between would. */
   beforeStep: () => {},
-}
+};
 
 /**
  * One task through the compiled workflow in memory: each step's own code runs on the fakes, and the platform's own
  * `lineOutOfStep` decides what comes next from the workflow's lines, their limits included.
  */
 export const runTask = async <Fields extends object>(input: {
-  readonly workflow: RunnableWorkflow<Fields>
-  readonly comments: FakeComments
-  readonly agent: ScriptedAgent
-  readonly jev: ScriptedJev
-  readonly fields: { readonly source: "workflow-diagram"; readonly comment: string; readonly event: "comment" | "reaction" }
-  readonly unavailable: ReadonlyArray<string>
-  readonly maybeRunTwice: Option.Option<string>
-  readonly otherTasks: Organization["otherTasks"]
-  readonly beforeStep: (step: string) => void
+  readonly workflow: RunnableWorkflow<Fields>;
+  readonly comments: FakeComments;
+  readonly agent: ScriptedAgent;
+  readonly jev: ScriptedJev;
+  readonly fields: { readonly source: "workflow-diagram"; readonly comment: string; readonly event: "comment" | "reaction" };
+  readonly unavailable: ReadonlyArray<string>;
+  readonly maybeRunTwice: Option.Option<string>;
+  readonly otherTasks: Organization["otherTasks"];
+  readonly beforeStep: (step: string) => void;
 }) => {
-  const { graph, runnableSteps } = input.workflow
-  const organization: Organization = { comments: input.comments, agent: input.agent, jev: input.jev, files: new MemoryFiles(), otherTasks: input.otherTasks }
-  let task: StoredTask = { fields: input.fields, files: [], notes: [] }
-  const trace: Array<string> = []
-  const selections: Array<{ step: string } & SelectedModel> = []
-  let at: LineEnd = Option.getOrThrow(Array.findFirst(graph.lines, (line) => "event" in line.from)).to
-  let travelled: Travelled = []
+  const { graph, runnableSteps } = input.workflow;
+  const organization: Organization = { comments: input.comments, agent: input.agent, jev: input.jev, files: new MemoryFiles(), otherTasks: input.otherTasks };
+  let task: StoredTask = { fields: input.fields, files: [], notes: [] };
+  const trace: Array<string> = [];
+  const selections: Array<{ step: string } & SelectedModel> = [];
+  let at: LineEnd = Option.getOrThrow(Array.findFirst(graph.lines, (line) => "event" in line.from)).to;
+  let travelled: Travelled = [];
   for (let turn = 0; turn < 50 && "step" in at; turn++) {
-    const name: string = at.step
-    const step = Option.getOrThrow(Record.get(runnableSteps, name))
-    const granted = Option.getOrElse(Option.fromUndefinedOr(step.access.resources), (): ReadonlyArray<string> => [])
+    const name: string = at.step;
+    const step = Option.getOrThrow(Record.get(runnableSteps, name));
+    const granted = Option.getOrElse(Option.fromUndefinedOr(step.access.resources), (): ReadonlyArray<string> => []);
     const maybeModelChoice = Option.map(Option.fromUndefinedOr(step.modelGroup), (id): SelectedModel => {
       const maybeSelected = Option.fromNullOr(
         firstAvailableModel({
           group: pipe(Option.fromUndefinedOr(graph.modelGroups), Option.flatMap(Record.get(id)), Option.getOrThrow),
-          resolve: ({ resource }) => ({ icon: "", connector: `Fixture ${resource}`, available: granted.includes(resource) && !input.unavailable.includes(resource) }),
+          resolve: ({ resource }) => ({
+            icon: "",
+            connector: `Fixture ${resource}`,
+            available: granted.includes(resource) && !input.unavailable.includes(resource),
+          }),
         }),
-      )
-      return Struct.pick(Option.getOrThrowWith(maybeSelected, () => new Error(`No eligible model for ${name}`)), ["resource", "model", "connector"])
-    })
-    if (Option.isSome(maybeModelChoice)) selections.push({ step: name, ...maybeModelChoice.value })
-    trace.push(name)
-    input.beforeStep(name)
-    const run = runStep({ workflow: input.workflow, organization, step: name, task, maybeModelChoice })
-    if (Option.contains(input.maybeRunTwice, name)) await Effect.runPromise(run)
-    const outcome = await Effect.runPromise(run)
-    const noteOf = (note: string): TaskNote => ({ workflow: "commentAnswering", step: name, note, at: turn })
+      );
+      return Struct.pick(
+        Option.getOrThrowWith(maybeSelected, () => new Error(`No eligible model for ${name}`)),
+        ["resource", "model", "connector"],
+      );
+    });
+    if (Option.isSome(maybeModelChoice)) selections.push({ step: name, ...maybeModelChoice.value });
+    trace.push(name);
+    input.beforeStep(name);
+    const run = runStep({ workflow: input.workflow, organization, step: name, task, maybeModelChoice });
+    if (Option.contains(input.maybeRunTwice, name)) await Effect.runPromise(run);
+    const outcome = await Effect.runPromise(run);
+    const noteOf = (note: string): TaskNote => ({ workflow: "commentAnswering", step: name, note, at: turn });
     const next = Option.getOrThrowWith(
       lineOutOfStep({ graph, step: name, endState: outcome.endState, travelled }),
       () => new Error(`no line out of ${name} for ${outcome.endState}`),
-    )
-    const maybeLimitNote = Option.map(next.limitReached, (line) => `ended ${next.endState}: line ${line.id} reached its limit`)
-    task = { fields: outcome.fields, files: outcome.files, notes: [...task.notes, ...Array.getSomes([outcome.maybeNote, maybeLimitNote]).map(noteOf)] }
-    travelled = [...next.travelled]
-    at = next.line.to
+    );
+    const maybeLimitNote = Option.map(next.limitReached, (line) => `ended ${next.endState}: line ${line.id} reached its limit`);
+    task = { fields: outcome.fields, files: outcome.files, notes: [...task.notes, ...Array.getSomes([outcome.maybeNote, maybeLimitNote]).map(noteOf)] };
+    travelled = [...next.travelled];
+    at = next.line.to;
   }
-  if (!("end" in at)) throw new Error("the task never ended")
-  return { end: at.end, trace, fields: task.fields, notes: task.notes, selections }
-}
+  if (!("end" in at)) throw new Error("the task never ended");
+  return { end: at.end, trace, fields: task.fields, notes: task.notes, selections };
+};

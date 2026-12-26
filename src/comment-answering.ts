@@ -1,14 +1,14 @@
-import type { ModelGroups } from "@jive-sh/workflow-platform"
-import { commentTask } from "./task"
+import type { ModelGroups } from "@jive-sh/workflow-platform";
+import { commentTask } from "./task";
 
-const writer = { provider: "agentic", type: "generative-inference", permissions: ["generate"] } as const
+const writer = { provider: "agentic", type: "generative-inference", permissions: ["generate"] } as const;
 const resources = {
   writer1: writer,
   writer2: writer,
   writer3: writer,
   writer4: writer,
   styleJudge: { provider: "classifier", type: "classifier", permissions: ["classify"] },
-} as const
+} as const;
 
 /** Only the ten-step definition requires these resources. The installer supplies each connector binding. */
 const modelGroups = {
@@ -27,7 +27,7 @@ const modelGroups = {
     title: "Style review",
     choices: [{ resource: "styleJudge", model: "jev-latest" }],
   },
-} as const satisfies ModelGroups<typeof resources>
+} as const satisfies ModelGroups<typeof resources>;
 
 export const commentAnswering = {
   task: commentTask,
@@ -35,4 +35,4 @@ export const commentAnswering = {
   budgets: { agents: 1, cpu: 1 },
   resources,
   modelGroups,
-} as const
+} as const;

@@ -1,7 +1,7 @@
-import { FileStore } from "@jive-sh/workflow-platform"
-import { Effect, Option, Result } from "effect"
-import { draftProblems } from "../rules"
-import { DRAFT_FILE, draftOf, readTaskFile, step } from "./shared"
+import { FileStore } from "@jive-sh/workflow-platform";
+import { Effect, Option, Result } from "effect";
+import { draftProblems } from "../rules";
+import { DRAFT_FILE, draftOf, readTaskFile, step } from "./shared";
 
 /**
  * CHECK REPLY: the verifier of Answer's draft, apart from the agent that wrote it. A draft that holds one answer or one
@@ -18,10 +18,10 @@ export const checkReply = step.code({
   endStates: ["ok", "again", "givenUp"],
   access: { services: [FileStore.FileStore] },
   run: function* (task) {
-    const words = yield* readTaskFile({ files: task.files, name: DRAFT_FILE })
-    const parsed = yield* Effect.result(draftOf(words))
-    const problems = Result.isSuccess(parsed) ? draftProblems(parsed.success) : [parsed.failure]
-    if (problems.length === 0 && Result.isSuccess(parsed)) return { endState: "ok" as const, fields: { replyKind: Option.some(parsed.success.kind) } }
-    return { endState: "again" as const, note: problems.join("; ") }
+    const words = yield* readTaskFile({ files: task.files, name: DRAFT_FILE });
+    const parsed = yield* Effect.result(draftOf(words));
+    const problems = Result.isSuccess(parsed) ? draftProblems(parsed.success) : [parsed.failure];
+    if (problems.length === 0 && Result.isSuccess(parsed)) return { endState: "ok" as const, fields: { replyKind: Option.some(parsed.success.kind) } };
+    return { endState: "again" as const, note: problems.join("; ") };
   },
-})
+});

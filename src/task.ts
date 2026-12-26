@@ -1,11 +1,12 @@
-import { TaskSchema } from "@jive-sh/workflow-platform"
-import { Effect, Option, Schema } from "effect"
+import { TaskSchema } from "@jive-sh/workflow-platform";
+import { Effect, Option, Schema } from "effect";
 
 /**
  * A field every pass starts from empty, which a later step writes. A step reads and writes it as an Option. It is stored as
  * null while it is empty, and a task no step has written to yet has no key for it.
  */
-const emptyUntilSet = <S extends Schema.Constraint>(schema: S) => Schema.OptionFromNullOr(schema).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(Option.none())))
+const emptyUntilSet = <S extends Schema.Constraint>(schema: S) =>
+  Schema.OptionFromNullOr(schema).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(Option.none())));
 
 /**
  * One comment to answer. The task carries only references: where the comment is (`source`), which comment, and what
@@ -35,6 +36,6 @@ export const commentTask = TaskSchema.make({
     workProblems: emptyUntilSet(Schema.String),
   }),
   files: ["reply.json", "work.json"],
-})
+});
 
-export type CommentFields = typeof commentTask.fields.Type
+export type CommentFields = typeof commentTask.fields.Type;

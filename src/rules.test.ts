@@ -1,5 +1,19 @@
-import { describe, expect, test } from "bun:test"
-import { alreadyTakenUp, bulletProblems, bulletsOf, decide, draftProblems, outcomeText, partsOf, replyText, saysYes, sentencesIn, STYLE_GUIDE, tagsAgent, workReportProblems } from "./rules"
+import { describe, expect, test } from "bun:test";
+import {
+  alreadyTakenUp,
+  bulletProblems,
+  bulletsOf,
+  decide,
+  draftProblems,
+  outcomeText,
+  partsOf,
+  replyText,
+  saysYes,
+  sentencesIn,
+  STYLE_GUIDE,
+  tagsAgent,
+  workReportProblems,
+} from "./rules";
 
 describe("tagsAgent", () => {
   test.each([
@@ -13,9 +27,9 @@ describe("tagsAgent", () => {
     { name: "inline code", text: "run `@clanker`", tags: false },
     { name: "a code block", text: "```\n@clanker\n```", tags: false },
   ])("$name", ({ text, tags }) => {
-    expect(tagsAgent(text)).toBe(tags)
-  })
-})
+    expect(tagsAgent(text)).toBe(tags);
+  });
+});
 
 describe("saysYes", () => {
   test.each([
@@ -25,15 +39,15 @@ describe("saysYes", () => {
     { name: "yes and more words", text: "yes but change step 2", yes: false },
     { name: "no", text: "no", yes: false },
   ])("$name", ({ text, yes }) => {
-    expect(saysYes(text)).toBe(yes)
-  })
-})
+    expect(saysYes(text)).toBe(yes);
+  });
+});
 
 describe("drafts", () => {
   test("a plan is posted under its heading, an answer under the prefix alone", () => {
-    expect(replyText({ kind: "plan", text: " 1. Do it. " })).toBe("🤖: **Plan**\n\n1. Do it.")
-    expect(replyText({ kind: "answer", text: "Because." })).toBe("🤖: Because.")
-  })
+    expect(replyText({ kind: "plan", text: " 1. Do it. " })).toBe("🤖: **Plan**\n\n1. Do it.");
+    expect(replyText({ kind: "answer", text: "Because." })).toBe("🤖: Because.");
+  });
 
   test.each([
     { name: "an empty text", text: "  ", problem: "the text is empty" },
@@ -41,13 +55,19 @@ describe("drafts", () => {
     { name: "the prefix written by the agent", text: "🤖: hi", problem: "the text starts with 🤖, which the workflow adds itself" },
     { name: "the plan heading written by the agent", text: "**Plan** 1.", problem: "the text starts with **Plan**, which the workflow adds to a plan itself" },
   ])("$name is sent back", ({ text, problem }) => {
-    expect(draftProblems({ kind: "answer", text })).toEqual([problem])
-  })
-})
+    expect(draftProblems({ kind: "answer", text })).toEqual([problem]);
+  });
+});
 
 describe("approved work", () => {
-  const agentPost = (id: string, text: string) => ({ id, author: { kind: "agent" as const, agent: "clanker", workflow: "commentAnswering", run: "r" }, text, createdAt: 1, reactions: [] })
-  const person = (id: string, text: string) => ({ id, author: { kind: "person" as const, account: "alex" }, text, createdAt: 1, reactions: [] })
+  const agentPost = (id: string, text: string) => ({
+    id,
+    author: { kind: "agent" as const, agent: "clanker", workflow: "commentAnswering", run: "r" },
+    text,
+    createdAt: 1,
+    reactions: [],
+  });
+  const person = (id: string, text: string) => ({ id, author: { kind: "person" as const, account: "alex" }, text, createdAt: 1, reactions: [] });
 
   test.each([
     { name: "no acknowledgement after the plan", after: [person("c3", "yes")], takenUp: false },
@@ -56,29 +76,41 @@ describe("approved work", () => {
     { name: "the acknowledgement edited into why it stopped", after: [agentPost("c3", "🤖: I couldn't carry out the plan: no link")], takenUp: true },
     { name: "a person quoting the acknowledgement", after: [person("c3", "🤖: Plan is approved, working on it...")], takenUp: false },
   ])("a plan with $name is taken up: $takenUp", ({ after, takenUp }) => {
-    expect(alreadyTakenUp({ plan: "c2", comments: [person("c1", "do it"), agentPost("c2", "🤖: **Plan**\n\n1."), ...after] })).toBe(takenUp)
-  })
+    expect(alreadyTakenUp({ plan: "c2", comments: [person("c1", "do it"), agentPost("c2", "🤖: **Plan**\n\n1."), ...after] })).toBe(takenUp);
+  });
 
   test("a plan or an approval that is not in the conversation it was read with counts for nothing", () => {
-    const comments = [person("c1", "do it"), agentPost("c2", "🤖: **Plan**\n\n1."), agentPost("c3", "🤖: Plan is approved, working on it...")]
-    expect(alreadyTakenUp({ plan: "c9", comments })).toBe(false)
-    expect(decide({ event: "comment", comment: person("c9", "yes"), comments: comments.slice(0, 2) })).toEqual({ kind: "forAgent" })
-  })
+    const comments = [person("c1", "do it"), agentPost("c2", "🤖: **Plan**\n\n1."), agentPost("c3", "🤖: Plan is approved, working on it...")];
+    expect(alreadyTakenUp({ plan: "c9", comments })).toBe(false);
+    expect(decide({ event: "comment", comment: person("c9", "yes"), comments: comments.slice(0, 2) })).toEqual({ kind: "forAgent" });
+  });
 
   test.each([
-    { name: "a link that isn't https", report: { summary: "Did it.", link: "http://x" }, problem: "the link is not one https address where a person sees the work" },
-    { name: "two links", report: { summary: "Did it.", link: "https://a https://b" }, problem: "the link is not one https address where a person sees the work" },
+    {
+      name: "a link that isn't https",
+      report: { summary: "Did it.", link: "http://x" },
+      problem: "the link is not one https address where a person sees the work",
+    },
+    {
+      name: "two links",
+      report: { summary: "Did it.", link: "https://a https://b" },
+      problem: "the link is not one https address where a person sees the work",
+    },
     { name: "an empty summary", report: { summary: " ", link: "https://x" }, problem: "the summary is empty" },
-    { name: "a tag in the summary", report: { summary: "ask @clanker", link: "https://x" }, problem: "the summary tags @clanker, which would hand the report back to the agent" },
+    {
+      name: "a tag in the summary",
+      report: { summary: "ask @clanker", link: "https://x" },
+      problem: "the summary tags @clanker, which would hand the report back to the agent",
+    },
   ])("$name is sent back", ({ report, problem }) => {
-    expect(workReportProblems(report)).toEqual([problem])
-  })
+    expect(workReportProblems(report)).toEqual([problem]);
+  });
 
   test("the acknowledgement ends as Done in and its link, or as why the plan stopped", () => {
-    expect(outcomeText({ kind: "done", report: { summary: " Did it. ", link: " https://x " } })).toBe("🤖: Done in https://x\n\nDid it.")
-    expect(outcomeText({ kind: "failed", why: "no link" })).toBe("🤖: I couldn't carry out the plan: no link")
-  })
-})
+    expect(outcomeText({ kind: "done", report: { summary: " Did it. ", link: " https://x " } })).toBe("🤖: Done in https://x\n\nDid it.");
+    expect(outcomeText({ kind: "failed", why: "no link" })).toBe("🤖: I couldn't carry out the plan: no link");
+  });
+});
 
 describe("sentencesIn", () => {
   test.each([
@@ -94,9 +126,9 @@ describe("sentencesIn", () => {
     { name: "a bare address with dots", bullet: "Open https://github.com/jive-sh/x/blob/a.b/c.ts and look.", sentences: 1 },
     { name: "a bare address with a dot inside, mid-sentence", bullet: "Point https://example.com/x.y at it.", sentences: 1 },
   ])("$name: $sentences", ({ bullet, sentences }) => {
-    expect(sentencesIn(bullet)).toBe(sentences)
-  })
-})
+    expect(sentencesIn(bullet)).toBe(sentences);
+  });
+});
 
 describe("the parts of a reply", () => {
   test.each([
@@ -107,8 +139,8 @@ describe("the parts of a reply", () => {
     { name: "a dash with no space after it", text: "-no space", bullets: [] },
     { name: "prose only", text: "Just prose. More prose.", bullets: [] },
   ])("bullets of $name", ({ text, bullets }) => {
-    expect(bulletsOf(text)).toEqual(bullets)
-  })
+    expect(bulletsOf(text)).toEqual(bullets);
+  });
 
   test("each bullet and each paragraph outside bullets is a part, numbered within its kind; the plan heading is none", () => {
     expect(partsOf("**Plan**\n\nIntro line\nstill intro\n\n- a\n  more of a\n- b\n\nOutro.")).toEqual([
@@ -116,16 +148,24 @@ describe("the parts of a reply", () => {
       { kind: "Bullet", number: 1, text: "a more of a" },
       { kind: "Bullet", number: 2, text: "b" },
       { kind: "Paragraph", number: 2, text: "Outro." },
-    ])
-  })
-})
+    ]);
+  });
+});
 
 describe("bulletProblems", () => {
   test.each([
     { name: "bullets of two sentences or fewer", text: "- One. Two.\n- Three.", problems: [] },
     { name: "a paragraph of many sentences outside bullets", text: "One. Two. Three. Four.\n\n- Fine.", problems: [] },
-    { name: "a bullet of three sentences", text: "- One. Two. Three.\n- Fine.", problems: ['a bullet holds at most 2 sentences; this one holds 3: "One. Two. Three."'] },
-    { name: "sentences on a continuation line", text: "- One.\n  Two. Three.", problems: ['a bullet holds at most 2 sentences; this one holds 3: "One. Two. Three."'] },
+    {
+      name: "a bullet of three sentences",
+      text: "- One. Two. Three.\n- Fine.",
+      problems: ['a bullet holds at most 2 sentences; this one holds 3: "One. Two. Three."'],
+    },
+    {
+      name: "sentences on a continuation line",
+      text: "- One.\n  Two. Three.",
+      problems: ['a bullet holds at most 2 sentences; this one holds 3: "One. Two. Three."'],
+    },
     {
       name: "a sentence ending in a bare address",
       text: "- See https://example.com/a. Then this. And that.",
@@ -145,13 +185,14 @@ describe("bulletProblems", () => {
       ],
     },
   ])("$name", ({ text, problems }) => {
-    expect(bulletProblems(text)).toEqual(problems)
-  })
+    expect(bulletProblems(text)).toEqual(problems);
+  });
 
   test("the style guide is Alex's text, with the bullet limit", () => {
-    expect(STYLE_GUIDE).toBe(`- As short as possible while complete: only what the person needs to understand or approve; never what stays unchanged, mechanics, or restated context.
+    expect(STYLE_GUIDE)
+      .toBe(`- As short as possible while complete: only what the person needs to understand or approve; never what stays unchanged, mechanics, or restated context.
 - Plain English a reader understands cold: complete sentences, no jargon or internal ids without a link.
 - Each bullet at most 2 sentences.
-- Links what it names (a heading, a doc tab, a file, a commit, a PR) instead of describing where it is.`)
-  })
-})
+- Links what it names (a heading, a doc tab, a file, a commit, a PR) instead of describing where it is.`);
+  });
+});

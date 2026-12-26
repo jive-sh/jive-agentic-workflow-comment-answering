@@ -1,7 +1,7 @@
-import { FileStore } from "@jive-sh/workflow-platform"
-import { Effect, Option, Result } from "effect"
-import { workReportProblems } from "../rules"
-import { readTaskFile, step, WORK_FILE, workReportOf } from "./shared"
+import { FileStore } from "@jive-sh/workflow-platform";
+import { Effect, Option, Result } from "effect";
+import { workReportProblems } from "../rules";
+import { readTaskFile, step, WORK_FILE, workReportOf } from "./shared";
 
 /**
  * CHECK WORK: the verifier of Work's report, apart from the agent that wrote it. A report that says what was done and
@@ -18,12 +18,12 @@ export const checkWork = step.code({
   endStates: ["ok", "again", "givenUp"],
   access: { services: [FileStore.FileStore] },
   run: function* (task) {
-    const words = yield* readTaskFile({ files: task.files, name: WORK_FILE })
-    const parsed = yield* Effect.result(workReportOf(words))
-    const problems = Result.isSuccess(parsed) ? workReportProblems(parsed.success) : [parsed.failure]
-    if (problems.length === 0) return { endState: "ok" as const, fields: { workResult: Option.some("done" as const), workProblems: Option.none() } }
+    const words = yield* readTaskFile({ files: task.files, name: WORK_FILE });
+    const parsed = yield* Effect.result(workReportOf(words));
+    const problems = Result.isSuccess(parsed) ? workReportProblems(parsed.success) : [parsed.failure];
+    if (problems.length === 0) return { endState: "ok" as const, fields: { workResult: Option.some("done" as const), workProblems: Option.none() } };
     // A third report that fails leaves through givenUp, as the platform decides; Report outcome then says why.
-    const why = problems.join("; ")
-    return { endState: "again" as const, fields: { workResult: Option.some("failed" as const), workProblems: Option.some(why) }, note: why }
+    const why = problems.join("; ");
+    return { endState: "again" as const, fields: { workResult: Option.some("failed" as const), workProblems: Option.some(why) }, note: why };
   },
-})
+});
