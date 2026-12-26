@@ -1,6 +1,16 @@
 /** One comment through the whole workflow, on fakes of the services its steps declare. */
 import { describe, expect, test } from "bun:test";
-import { activityOfGraph, firstAvailableModel, jev, problemsOf } from "@jive-sh/workflow-platform";
+import {
+  activityOfGraph,
+  AgentRunner,
+  FileStore,
+  jev,
+  MODEL_BINDING_DEFAULTS,
+  problemsOf,
+  Resources,
+  selectModel,
+  WorkflowComments,
+} from "@jive-sh/workflow-platform";
 import { Array, Effect, Option, pipe, Record, Struct } from "effect";
 import { commentAnswering as original } from "./generated/v04/generated/workflows";
 import { commentAnswering } from "./generated/workflows";
@@ -49,7 +59,7 @@ test("each compiled input and outcome has one named queue, including failures an
     expect(step.endStates.length).toBeGreaterThan(0);
     const labels = pipe(
       Record.get(runnableSteps, step.id),
-      Option.flatMap((runnable) => Option.fromUndefinedOr(runnable.outcomeLabels)),
+      Option.map((runnable) => runnable.outcomeLabels),
       Option.getOrThrow,
     );
     for (const outcome of step.endStates) {
@@ -84,10 +94,31 @@ test("only the two agents and the style decision receive model grants", () => {
     const runnable = Option.getOrThrow(Record.get(runnableSteps, step.id));
     const access = Option.getOrThrow(Option.fromUndefinedOr(step.access));
     expect(Option.fromUndefinedOr(step.modelGroup)).toEqual(group);
-    expect(Option.fromUndefinedOr(runnable.modelGroup)).toEqual(group);
+    expect(runnable.maybeModelGroup).toEqual(group);
     expect(Option.fromUndefinedOr(access.resources)).toEqual(grants);
-    expect(Option.fromUndefinedOr(runnable.access.resources)).toEqual(grants);
+    expect(runnable.access.resources).toEqual(Option.getOrElse(grants, () => []));
   }
+});
+
+test("each step may use only these services and tasks, and a run that fails is tried again three times where it leaves the package", () => {
+  const comments = WorkflowComments.WorkflowComments;
+  const files = FileStore.FileStore;
+  const agent = AgentRunner.AgentRunner;
+  const none = { read: [], write: [] };
+  const maybeThreeTimes = Option.some({ limit: 3, delayMs: 60_000, giveUp: "failed" });
+  const declared = Record.map(commentAnswering.runnableSteps, ({ access, maybeRetries }) => ({ services: access.services, tasks: access.tasks, maybeRetries }));
+  expect<object>(declared).toEqual({
+    decide: { services: [comments], tasks: none, maybeRetries: maybeThreeTimes },
+    markSeen: { services: [comments], tasks: none, maybeRetries: maybeThreeTimes },
+    answer: { services: [agent, comments], tasks: none, maybeRetries: maybeThreeTimes },
+    checkReply: { services: [files], tasks: none, maybeRetries: Option.none() },
+    checkStyle: { services: [files, Resources.Resources], tasks: none, maybeRetries: maybeThreeTimes },
+    postReply: { services: [comments, files], tasks: none, maybeRetries: maybeThreeTimes },
+    acknowledge: { services: [comments], tasks: { read: ["commentAnswering"], write: [] }, maybeRetries: maybeThreeTimes },
+    work: { services: [agent, comments], tasks: none, maybeRetries: maybeThreeTimes },
+    checkWork: { services: [files], tasks: none, maybeRetries: Option.none() },
+    reportOutcome: { services: [comments, files], tasks: none, maybeRetries: maybeThreeTimes },
+  });
 });
 
 const answerJson = (text: string) => JSON.stringify({ kind: "answer", text });
@@ -105,9 +136,10 @@ test("each agent uses the first eligible connector, including two connectors off
     );
     const available = new Set(["writer1", "writer2", "writer3", "writer4"]);
     const select = () =>
-      Option.fromNullOr(
-        firstAvailableModel({ group, resolve: ({ resource }) => ({ connector: `Fixture ${resource}`, icon: "", available: available.has(resource) }) }),
-      );
+      selectModel({
+        group,
+        resolve: ({ resource }) => Option.some({ ...MODEL_BINDING_DEFAULTS, connector: `Fixture ${resource}`, icon: "", available: available.has(resource) }),
+      });
     for (const resource of [...available]) {
       const model = resource === "writer4" ? "gpt-6.2-sol" : "claude-opus-5-5";
       expect(Option.getOrThrow(select())).toMatchObject({ resource, model, connector: `Fixture ${resource}` });
@@ -119,7 +151,18 @@ test("each agent uses the first eligible connector, including two connectors off
 
 test("the unbound workflow runs 0.4.0 unchanged with the shared diagram labels", async () => {
   const workflow = withoutStyleJudge(commentAnswering.graph);
-  expect(workflow.runnableSteps).toBe(original.runnableSteps);
+  // The same code, grants and retries, under a worker of today.
+  expect(Object.keys(workflow.runnableSteps)).toEqual(Object.keys(original.runnableSteps));
+  for (const [id, step] of Object.entries(original.runnableSteps)) {
+    const { kind, endStates, access, maybeRetries } = Option.getOrThrow(Record.get(workflow.runnableSteps, id));
+    const tasks = Option.getOrElse(Option.fromUndefinedOr(step.access.tasks), () => ({ read: [], write: [] }));
+    expect({ kind, endStates, access, maybeRetries }).toEqual({
+      kind: step.kind,
+      endStates: step.endStates,
+      access: { services: step.access.services, tasks, resources: [] },
+      maybeRetries: Option.fromUndefinedOr(step.retries),
+    });
+  }
   expect(workflow.task).toBe(original.task);
   expect(workflow.package).toBe(original.package);
   expect(workflow.package).toMatchObject({ value: { version: "0.4.0" } });
@@ -154,7 +197,7 @@ test("the unbound workflow runs 0.4.0 unchanged with the shared diagram labels",
   const result = await runTask({ ...RUN_DEFAULTS, workflow, comments, agent, jev: judge, maybeRunTwice: Option.some("postReply"), fields: commented(comment) });
   expect(result.trace).toEqual(["decide", "markSeen", "answer", "checkReply", "answer", "checkReply", "postReply"]);
   expect(result.end).toBe("answered");
-  expect(askedOf(agent, 0)).toHaveProperty("instructions", expect.stringContaining("by its id in the graph"));
+  expect(askedOf(agent, 0)).toHaveProperty("maybeInstructions", Option.some(expect.stringContaining("by its id in the graph")));
   expect(result.selections).toEqual([]);
   expect(comments.writes).toEqual([`react 👀 ${comment}`, "reply c2", `unreact 👀 ${comment}`]);
   expect(judge.asked).toEqual([]);
@@ -186,10 +229,12 @@ describe("a person's comment on a workflow element", () => {
     expect(comments.find("c2").text).toBe("🤖: Judge runs once per draft round.");
     expect(comments.find(asked).reactions).toEqual([]);
     expect(done.fields).toMatchObject({ posted: "c2" });
+    // Nobody approved anything yet, so the agent that drafts gets no tools.
+    expect(askedOf(agent, 0)).toHaveProperty("tools", { kind: "none" });
     // The agent read the comment's place, its conversation and the graph of its version.
     expect(askedOf(agent, 0).prompt).toContain("step:judge of the workflow skillRefinement");
     expect(askedOf(agent, 0).prompt).toContain("[c1] person member: Why does Judge run twice?");
-    expect(askedOf(agent, 0)).toHaveProperty("cached", expect.stringContaining('"name":"skillRefinement"'));
+    expect(askedOf(agent, 0)).toHaveProperty("maybeCached", Option.some(expect.stringContaining('"name":"skillRefinement"')));
   });
 
   test("a request for a change gets a plan, which says it is one", async () => {
@@ -342,13 +387,15 @@ describe("an approved plan", () => {
       notes: [],
       at: { step: "acknowledge" },
     };
+    // Another plan's task is no taker of this one.
+    const another = { ...itself, taskId: "task-other", fields: { plan: "c9", acknowledgement: "c10" }, at: { step: "work" } };
     const done = await runTask({
       ...DEFAULTS,
       comments,
       agent: new ScriptedAgent([DONE]),
       fields: commented(yes),
       maybeRunTwice: Option.some("acknowledge"),
-      otherTasks: () => [itself],
+      otherTasks: () => [another, itself],
     });
     expect(done.end).toBe("done");
     expect(comments.writes).toEqual(["reply c4", "edit c4"]);
@@ -429,7 +476,7 @@ describe("Check style, the style guide", () => {
     const comment = comments.add({ author: PERSON, text: "Why?" });
     const judge = new ScriptedJev();
     const { runnableSteps } = commentAnswering;
-    const checkStyle = Struct.omit(Option.getOrThrow(Record.get(runnableSteps, "checkStyle")), ["modelGroup"]);
+    const checkStyle = { ...Option.getOrThrow(Record.get(runnableSteps, "checkStyle")), maybeModelGroup: Option.none() };
     const workflow = { ...commentAnswering, runnableSteps: { ...runnableSteps, checkStyle } };
     const run = runTask({ ...RUN_DEFAULTS, workflow, comments, jev: judge, agent: new ScriptedAgent([answerJson(SHORT)]), fields: commented(comment) });
     await expect(run).rejects.toBe("Check style requires a selected classifier");

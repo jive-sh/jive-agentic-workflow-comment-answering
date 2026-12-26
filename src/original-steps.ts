@@ -1,0 +1,83 @@
+import { AgentRunner, FileStore, type RunnableStep, Tasks, Workflow, WorkflowComments } from "@jive-sh/workflow-platform";
+import { Context, Effect, Option, pipe, Record } from "effect";
+import * as Original from "workflow-platform-v1";
+import { commentAnswering as original } from "./generated/v04/generated/workflows";
+
+type Fields = typeof original.task.fields.Type;
+type OriginalStep = (typeof original.runnableSteps)[string];
+type Services = AgentRunner.AgentRunner | FileStore.FileStore | Tasks.Tasks | WorkflowComments.WorkflowComments;
+
+/**
+ * The services a worker of today gives a run, as the code of 0.4.0 calls them. A run is given only what its step declares:
+ * one it doesn't is looked for only when the step calls it, and fails the run then.
+ */
+const asCalledBefore = (given: Context.Context<Services>) =>
+  pipe(
+    Context.make(Original.FileStore.FileStore, {
+      write: (file) => Context.get(given, FileStore.FileStore).write(file),
+      read: (file) => Context.get(given, FileStore.FileStore).read(file),
+    }),
+    Context.add(Original.WorkflowComments.WorkflowComments, {
+      get: (asked) => Context.get(given, WorkflowComments.WorkflowComments).get(asked),
+      react: (asked) => Context.get(given, WorkflowComments.WorkflowComments).react(asked),
+      reply: (asked) => Context.get(given, WorkflowComments.WorkflowComments).reply(asked),
+      edit: (asked) => Context.get(given, WorkflowComments.WorkflowComments).edit(asked),
+    }),
+    Context.add(Original.AgentRunner.AgentRunner, {
+      run: (asked) =>
+        Context.get(given, AgentRunner.AgentRunner).run({
+          prompt: asked.prompt,
+          files: asked.files,
+          tools: Option.getOrElse(Option.fromUndefinedOr(asked.tools), () => AgentRunner.RUN_DEFAULTS.tools),
+          maybeInstructions: Option.fromUndefinedOr(asked.instructions),
+          maybeCached: Option.fromUndefinedOr(asked.cached),
+        }),
+    }),
+    Context.add(Original.Tasks.Tasks, {
+      find: (asked) =>
+        Context.get(given, Tasks.Tasks).find({
+          maybeWorkflow: Option.fromUndefinedOr(asked.workflow),
+          maybeWhere: Option.fromUndefinedOr(asked.where),
+          maybeAt: Option.fromUndefinedOr(asked.at),
+          limit: asked.limit,
+        }),
+    }),
+  );
+
+/**
+ * A step of 0.4.0, built with version 1 of the platform, as a worker of version 5 runs one: the same code, end states,
+ * grants and retries. Without this the worker refuses it, since it can't read what such a step says.
+ */
+const asStepOfToday = (step: OriginalStep): RunnableStep<Fields, string, Services> => ({
+  kind: step.kind,
+  endStates: step.endStates,
+  access: {
+    ...Workflow.NO_ACCESS,
+    services: step.access.services,
+    ...Option.match(Option.fromUndefinedOr(step.access.tasks), { onNone: () => ({}), onSome: (tasks) => ({ tasks }) }),
+  },
+  maybeRetries: Option.fromUndefinedOr(step.retries),
+  outcomeLabels: new Map(),
+  maybeActivity: Option.none(),
+  maybeModelGroup: Option.none(),
+  maybeMachine: Option.none(),
+  maybeInputsSettledBy: Option.none(),
+  maybeSyncs: Option.none(),
+  maybeRetention: Option.none(),
+  run: function* ({ taskId, fields, files, notes, lastFingerprint }) {
+    const given = yield* Effect.context<Services>();
+    const said = yield* pipe(
+      Effect.gen(() => step.run({ taskId, fields, files, notes, lastFingerprint })),
+      Effect.provideContext(asCalledBefore(given)),
+    );
+    return {
+      ...Workflow.outcome(said.endState),
+      maybeFields: Option.fromUndefinedOr(said.fields),
+      files: Option.getOrElse(Option.fromUndefinedOr(said.files), () => []),
+      maybeNote: Option.fromUndefinedOr(said.note),
+    };
+  },
+});
+
+/** The steps of 0.4.0, by name, for a worker of today. */
+export const originalSteps = Record.map(original.runnableSteps, asStepOfToday);

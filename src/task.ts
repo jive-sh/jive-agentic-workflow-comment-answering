@@ -14,7 +14,7 @@ const emptyUntilSet = <S extends Schema.Constraint>(schema: S) =>
  * source by each step, so the source stays their one owner. The agent's draft is the file `reply.json`, and its report of
  * approved work `work.json`.
  */
-export const commentTask = TaskSchema.make({
+export const commentTask = TaskSchema.makeWithFiles({
   fields: Schema.Struct({
     /** Where the comment was left: today only on an element of a workflow's diagram in the Jive app. */
     source: Schema.Literal("workflow-diagram"),

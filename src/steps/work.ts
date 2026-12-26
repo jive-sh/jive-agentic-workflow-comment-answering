@@ -1,5 +1,5 @@
-import { AgentRunner, WorkflowComments } from "@jive-sh/workflow-platform";
-import { Effect, Option } from "effect";
+import { AgentRunner, WorkflowComments, Workflow } from "@jive-sh/workflow-platform";
+import { Effect, Option, pipe } from "effect";
 import { AGENT, MOST_REPLY_CHARACTERS } from "../rules";
 import { RETRIES, step, WORK_FILE } from "./shared";
 
@@ -21,16 +21,18 @@ export const WORK_FOLDER = ".";
  * into `work.json`. A report Check work sent back comes with why, from the task's notes.
  */
 export const work = step.agent({
+  ...Workflow.STEP_DEFAULTS,
   modelGroup: "drafting",
-  activity: {
+  maybeActivity: Option.some({
+    ...Workflow.ACTIVITY_DEFAULTS,
     title: "Carry out the plan",
     description: "Complete the approved work and record the result with a link.",
-    question: "Is the report ready?",
+    maybeQuestion: Option.some("Is the report ready?"),
     effects: [{ op: "action", resource: "workflow-diagram", name: "get" }],
-  },
+  }),
   endStates: ["worked", "failed"],
-  access: { services: [AgentRunner.AgentRunner, WorkflowComments.WorkflowComments] },
-  retries: RETRIES,
+  access: { ...Workflow.NO_ACCESS, services: [AgentRunner.AgentRunner, WorkflowComments.WorkflowComments] },
+  maybeRetries: Option.some(RETRIES),
   run: function* (task) {
     const plan = yield* Effect.fromOption(task.fields.plan, () => "an approval reached Work with no plan");
     const comments = yield* WorkflowComments.WorkflowComments;
@@ -50,16 +52,17 @@ export const work = step.agent({
     ].join("\n\n");
     const runner = yield* AgentRunner.AgentRunner;
     const result = yield* runner.run({
-      instructions: WORK_INSTRUCTIONS,
-      cached: `The graph of that version of ${read.place.workflow}:\n${JSON.stringify(read.place.graph)}`,
+      ...AgentRunner.RUN_DEFAULTS,
+      maybeInstructions: Option.some(WORK_INSTRUCTIONS),
+      maybeCached: Option.some(`The graph of that version of ${read.place.workflow}:\n${JSON.stringify(read.place.graph)}`),
       prompt,
       files: [],
       tools: { kind: "working", folder: WORK_FOLDER, maxTurns: 50, mayWrite: ["**"] },
     });
-    return {
-      endState: "worked" as const,
-      files: [{ name: WORK_FILE, bytes: new TextEncoder().encode(result.output) }],
-      note: result.stoppedAtTurnLimit ? "the agent stopped at its turn limit before it reported" : `worked by ${result.agent}`,
-    };
+    return pipe(
+      Workflow.outcome("worked"),
+      Workflow.withFiles([{ name: WORK_FILE, bytes: new TextEncoder().encode(result.output) }]),
+      Workflow.withNote(result.stoppedAtTurnLimit ? "the agent stopped at its turn limit before it reported" : `worked by ${result.agent}`),
+    );
   },
 });

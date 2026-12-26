@@ -1,5 +1,5 @@
-import { AgentRunner, WorkflowComments } from "@jive-sh/workflow-platform";
-import { Option } from "effect";
+import { AgentRunner, WorkflowComments, Workflow } from "@jive-sh/workflow-platform";
+import { Option, pipe } from "effect";
 import { AGENT, AGENT_PREFIX, MOST_REPLY_CHARACTERS, STYLE_GUIDE } from "../rules";
 import { DRAFT_FILE, RETRIES, step } from "./shared";
 
@@ -24,16 +24,18 @@ const SENDS_BACK: ReadonlyArray<string> = ["checkReply", "checkStyle"];
  * plan into `reply.json`. A draft Check reply or Check style sent back comes with why, from the task's notes.
  */
 export const answer = step.agent({
+  ...Workflow.STEP_DEFAULTS,
   modelGroup: "drafting",
-  activity: {
+  maybeActivity: Option.some({
+    ...Workflow.ACTIVITY_DEFAULTS,
     title: "Draft a reply",
     description: "Write an answer or a plan using the conversation and the workflow diagram.",
-    question: "Is the draft ready?",
+    maybeQuestion: Option.some("Is the draft ready?"),
     effects: [{ op: "action", resource: "workflow-diagram", name: "get" }],
-  },
+  }),
   endStates: ["drafted", "failed"],
-  access: { services: [AgentRunner.AgentRunner, WorkflowComments.WorkflowComments] },
-  retries: RETRIES,
+  access: { ...Workflow.NO_ACCESS, services: [AgentRunner.AgentRunner, WorkflowComments.WorkflowComments] },
+  maybeRetries: Option.some(RETRIES),
   run: function* (task) {
     const comments = yield* WorkflowComments.WorkflowComments;
     const read = yield* comments.get({ comment: task.fields.comment });
@@ -54,16 +56,17 @@ export const answer = step.agent({
     ].join("\n\n");
     const runner = yield* AgentRunner.AgentRunner;
     const result = yield* runner.run({
-      instructions: ANSWER_INSTRUCTIONS,
-      cached: `The graph of that version of ${read.place.workflow}:\n${JSON.stringify(read.place.graph)}`,
+      ...AgentRunner.RUN_DEFAULTS,
+      maybeInstructions: Option.some(ANSWER_INSTRUCTIONS),
+      maybeCached: Option.some(`The graph of that version of ${read.place.workflow}:\n${JSON.stringify(read.place.graph)}`),
       prompt,
       files: [],
       tools: { kind: "none" },
     });
-    return {
-      endState: "drafted" as const,
-      files: [{ name: DRAFT_FILE, bytes: new TextEncoder().encode(result.output) }],
-      note: result.stoppedAtTurnLimit ? "the agent stopped at its turn limit before it answered" : `drafted by ${result.agent}`,
-    };
+    return pipe(
+      Workflow.outcome("drafted"),
+      Workflow.withFiles([{ name: DRAFT_FILE, bytes: new TextEncoder().encode(result.output) }]),
+      Workflow.withNote(result.stoppedAtTurnLimit ? "the agent stopped at its turn limit before it answered" : `drafted by ${result.agent}`),
+    );
   },
 });

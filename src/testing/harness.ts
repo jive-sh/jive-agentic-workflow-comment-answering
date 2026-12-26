@@ -1,15 +1,15 @@
 import {
   AgentRunner,
   FileStore,
-  firstAvailableModel,
   type LineEnd,
   lineOutOfStep,
   Resources,
   type RunnableStep,
   type SelectedModel,
+  MODEL_BINDING_DEFAULTS,
+  selectModel,
   type TaskFile,
   type TaskNote,
-  type TaskSchema,
   Tasks,
   type Travelled,
   WorkflowComments,
@@ -52,7 +52,7 @@ export class FakeComments implements WorkflowComments.IWorkflowComments {
 
   private store(input: Pick<StoredComment, "author" | "text" | "conversation" | "maybeKey">): string {
     const id = `c${this.next++}`;
-    this.comments.push({ ...input, id, createdAt: this.next, reactions: [] });
+    this.comments.push({ ...input, id, createdAt: this.next, reactions: [], maybeEditedAt: Option.none() });
     return id;
   }
 
@@ -113,7 +113,7 @@ export class FakeComments implements WorkflowComments.IWorkflowComments {
     const comment = this.find(input.comment);
     if (comment.author.kind !== "agent") return yield* Effect.fail(new WorkflowComments.WorkflowCommentsCallFailed({ call: "edit", cause: "not the agent's" }));
     this.writes.push(`edit ${input.comment}`);
-    this.replace({ ...comment, text: input.text, editedAt: this.next++ });
+    this.replace({ ...comment, text: input.text, maybeEditedAt: Option.some(this.next++) });
   }
 }
 
@@ -122,6 +122,7 @@ const scripted = <A>({ script, call }: { readonly script: ReadonlyArray<A>; read
 
 /** An agent that answers each call with the next of `outputs`, recording what it was asked. One with no outputs answers nothing. */
 export class ScriptedAgent implements AgentRunner.IAgentRunner {
+  readonly maybeForResource = Option.none();
   readonly asked: Array<AgentRunner.AgentRunInput> = [];
   constructor(private readonly outputs: ReadonlyArray<string>) {}
   *run(input: AgentRunner.AgentRunInput) {
@@ -135,6 +136,7 @@ export class ScriptedAgent implements AgentRunner.IAgentRunner {
       agent: "scripted",
       transcript: { name: "transcript.json", ref: "t" },
       stoppedAtTurnLimit: false,
+      maybeUsage: Option.none(),
       spend: { fresh: 0, cacheWrite: 0, cacheRead: 0, output: 0, requests: 1, costUsd: 0 },
     };
   }
@@ -211,7 +213,7 @@ const servicesOf = (organization: Organization) =>
     Layer.succeed(Resources.Resources, organization.jev),
     Layer.succeed(Tasks.Tasks, {
       *find(query) {
-        const where = Option.getOrElse(Option.fromUndefinedOr(query.where), (): StoredFields => ({}));
+        const where = Option.getOrElse(query.maybeWhere, (): StoredFields => ({}));
         const isFound = (one: Tasks.FoundTask) => {
           const fields = Schema.decodeUnknownSync(StoredFields)(one.fields);
           return Object.entries(where).every(([key, value]) => Option.contains(Record.get(fields, key), value));
@@ -231,7 +233,7 @@ export interface StoredTask {
 /** What running a compiled workflow takes of it. `Fields` is a task as its steps see it. */
 interface RunnableWorkflow<Fields> {
   readonly graph: WorkflowGraph;
-  readonly task: { readonly fields: Schema.Codec<Fields, TaskSchema.FieldsSchema["Encoded"]> };
+  readonly task: { readonly fields: Schema.Codec<Fields, object> };
   readonly runnableSteps: Readonly<Record<string, RunnableStep<Fields, string, Services>>>;
 }
 
@@ -259,18 +261,18 @@ export const runStep = <Fields extends object>(input: {
           files: task.files,
           notes: task.notes,
           lastFingerprint: Option.none(),
-          ...Option.match(input.maybeModelChoice, { onNone: () => ({}), onSome: (modelChoice) => ({ modelChoice }) }),
+          maybeModelChoice: input.maybeModelChoice,
+          resources: {},
         }),
       );
-      const stored = yield* Option.match(Option.fromUndefinedOr(outcome.fields), {
+      const stored = yield* Option.match(outcome.maybeFields, {
         onNone: () => Effect.succeed(task.fields),
         onSome: (changed) => Effect.flatMap(Schema.encodeUnknownEffect(schema)({ ...fields, ...changed }), Schema.decodeUnknownEffect(StoredFields)),
       });
-      const written = Option.getOrElse(Option.fromUndefinedOr(outcome.files), () => []);
-      const files = yield* Effect.forEach(written, (file) => Effect.gen(() => input.organization.files.write(file)));
+      const files = yield* Effect.forEach(outcome.files, (file) => Effect.gen(() => input.organization.files.write(file)));
       return {
         endState: outcome.endState,
-        maybeNote: Option.fromUndefinedOr(outcome.note),
+        maybeNote: outcome.maybeNote,
         fields: stored,
         files: [...task.files.filter((file) => !files.some(({ name }) => name === file.name)), ...files],
       };
@@ -314,18 +316,18 @@ export const runTask = async <Fields extends object>(input: {
   for (let turn = 0; turn < 50 && "step" in at; turn++) {
     const name: string = at.step;
     const step = Option.getOrThrow(Record.get(runnableSteps, name));
-    const granted = Option.getOrElse(Option.fromUndefinedOr(step.access.resources), (): ReadonlyArray<string> => []);
-    const maybeModelChoice = Option.map(Option.fromUndefinedOr(step.modelGroup), (id): SelectedModel => {
-      const maybeSelected = Option.fromNullOr(
-        firstAvailableModel({
-          group: pipe(Option.fromUndefinedOr(graph.modelGroups), Option.flatMap(Record.get(id)), Option.getOrThrow),
-          resolve: ({ resource }) => ({
+    const granted = step.access.resources;
+    const maybeModelChoice = Option.map(step.maybeModelGroup, (id): SelectedModel => {
+      const maybeSelected = selectModel({
+        group: pipe(Option.fromUndefinedOr(graph.modelGroups), Option.flatMap(Record.get(id)), Option.getOrThrow),
+        resolve: ({ resource }) =>
+          Option.some({
+            ...MODEL_BINDING_DEFAULTS,
             icon: "",
             connector: `Fixture ${resource}`,
             available: granted.includes(resource) && !input.unavailable.includes(resource),
           }),
-        }),
-      );
+      });
       return Struct.pick(
         Option.getOrThrowWith(maybeSelected, () => new Error(`No eligible model for ${name}`)),
         ["resource", "model", "connector"],

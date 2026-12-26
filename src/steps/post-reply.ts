@@ -1,5 +1,5 @@
-import { FileStore, WorkflowComments } from "@jive-sh/workflow-platform";
-import { Effect, Option } from "effect";
+import { FileStore, WorkflowComments, Workflow } from "@jive-sh/workflow-platform";
+import { Effect, Option, pipe } from "effect";
 import { AGENT, replyKey, replyText, SEEN } from "../rules";
 import { DRAFT_FILE, draftOf, RETRIES, readTaskFile, step } from "./shared";
 
@@ -8,19 +8,21 @@ import { DRAFT_FILE, draftOf, RETRIES, readTaskFile, step } from "./shared";
  * again posts nothing more; then takes the agent's 👀 off the comment. The only writer of the agent's reply.
  */
 export const postReply = step.code({
-  activity: {
+  ...Workflow.STEP_DEFAULTS,
+  maybeActivity: Option.some({
+    ...Workflow.ACTIVITY_DEFAULTS,
     title: "Post the reply",
     description: "Post the answer or plan once and remove the seen reaction.",
-    question: "What was posted?",
+    maybeQuestion: Option.some("What was posted?"),
     effects: [
       { op: "action", resource: "workflow-diagram", name: "get" },
       { op: "action", resource: "workflow-diagram", name: "reply" },
       { op: "action", resource: "workflow-diagram", name: "react" },
     ],
-  },
+  }),
   endStates: ["answered", "planned", "failed"],
-  access: { services: [WorkflowComments.WorkflowComments, FileStore.FileStore] },
-  retries: RETRIES,
+  access: { ...Workflow.NO_ACCESS, services: [WorkflowComments.WorkflowComments, FileStore.FileStore] },
+  maybeRetries: Option.some(RETRIES),
   run: function* (task) {
     const comments = yield* WorkflowComments.WorkflowComments;
     const draft = yield* draftOf(yield* readTaskFile({ files: task.files, name: DRAFT_FILE }));
@@ -28,10 +30,10 @@ export const postReply = step.code({
     const posted = yield* comments.reply({ conversation: read.conversation, agent: AGENT, text: replyText(draft), key: replyKey(task.fields.comment) });
     yield* comments.react({ comment: task.fields.comment, agent: AGENT, emoji: SEEN, on: false });
     yield* Effect.logInfo(`posted ${posted.comment}${posted.created ? "" : ", which was already there"}`);
-    return {
-      endState: draft.kind === "plan" ? ("planned" as const) : ("answered" as const),
-      fields: { posted: Option.some(posted.comment) },
-      note: posted.created ? `posted ${posted.comment}` : `the reply ${posted.comment} was already posted`,
-    };
+    return pipe(
+      Workflow.outcome(draft.kind === "plan" ? "planned" : "answered"),
+      Workflow.withFields({ posted: Option.some(posted.comment) }),
+      Workflow.withNote(posted.created ? `posted ${posted.comment}` : `the reply ${posted.comment} was already posted`),
+    );
   },
 });

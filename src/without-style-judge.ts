@@ -1,8 +1,9 @@
-import { sameStart, type WorkflowGraph } from "@jive-sh/workflow-platform";
+import { sameStart, type Workflow, type WorkflowGraph } from "@jive-sh/workflow-platform";
 import { Array, Option, pipe } from "effect";
 import { commentAnswering as original } from "./generated/v04/generated/workflows";
+import { originalSteps } from "./original-steps";
 
-type InstalledWorkflow = Omit<typeof original, "graph"> & { readonly graph: WorkflowGraph };
+type InstalledWorkflow = Omit<Workflow.WorkflowDefinition<typeof original.task.fields>, "runnableSteps"> & { readonly runnableSteps: typeof originalSteps };
 
 /**
  * Install the published 0.4.0 worker, prompt, graph and provenance without any model requirements.
@@ -16,6 +17,8 @@ export const withoutStyleJudge = (diagram: WorkflowGraph): InstalledWorkflow => 
   );
   return {
     ...original,
+    maybeReview: Option.none(),
+    runnableSteps: originalSteps,
     graph: {
       ...original.graph,
       ...Option.match(Option.fromUndefinedOr(diagram.title), { onNone: () => ({}), onSome: (title) => ({ title }) }),

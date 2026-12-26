@@ -11,6 +11,17 @@ The organization lists the workflow's name from `jive-agentic-workflow-comment-a
 imports nothing, in its `installed.ts`, which its `convex.config.ts` installs the workflow's component by. It imports the
 definition from `jive-agentic-workflow-comment-answering/workflows` in its `installedWorkflows.ts`.
 
+## Upgrading to 0.9.0
+
+It needs `@jive-sh/workflow-platform` 5. Both definitions keep their graph and their version, and a task stored by an
+earlier version goes on where it is. Three things differ for who reads a definition in code:
+
+| 0.8.0 | 0.9.0 |
+| --- | --- |
+| `commentAnswering.review`, `withoutStyleJudge(…).review` | `maybeReview`, an Option |
+| a step of `runnableSteps`: `retries`, `modelGroup`, `activity` | `maybeRetries`, `maybeModelGroup`, `maybeActivity`, each an Option |
+| `withoutStyleJudge(…).runnableSteps` are the very steps of 0.4.0 | steps of version 5 that run the code of 0.4.0 |
+
 ## Choosing a definition
 
 The existing organization installs the nine-step definition. A verified draft goes straight to posting.
@@ -24,9 +35,9 @@ import { commentAnswering } from "jive-agentic-workflow-comment-answering/workfl
 export const workflows = [withoutStyleJudge(commentAnswering.graph)]
 ```
 
-The ten-step `commentAnswering` export adds a style check before posting. Version 0.7.0 requires
-`@jive-sh/workflow-platform` 4 and declares the following resources for this export. An installer must bind
-each resource to a connector with the listed permission before installing the full definition.
+The ten-step `commentAnswering` export adds a style check before posting. It declares the following
+resources. An installer must bind each resource to a connector with the listed permission before installing the full
+definition.
 
 | Group | Resources in priority order | Model | Provider and type | Permission |
 | --- | --- | --- | --- | --- |
@@ -169,8 +180,10 @@ All steps except Check reply and Check work allow three attempts a minute apart 
 
 `bun run compile` checks the diagram against the code and writes `src/generated/`. Before compilation,
 `scripts/prepare-legacy.ts` copies the pinned 0.4.0 source and redirects only its platform imports to
-`workflow-platform-v1` (1.18.1). This keeps the original definition on its compatible platform even when
-the consuming organization installs version 4 at the package root.
+`workflow-platform-v1` (1.18.1). This keeps the original definition on its compatible platform, whichever version the
+organization has. `src/original-steps.ts` hands those steps to a worker of version 5: the same code, end states, grants and
+retries, with the services the worker gives under the names 0.4.0 calls them by. A worker refuses them without it.
+`src/without-style-judge.test.ts` runs all nine under that worker.
 
 CI runs `bun run jive:cicd:build` before `bun run jive:cicd:audit`, which needs the built package. The audit
 type-checks the package and scripts, lints them, checks their format, runs both workflows with simulated services, and

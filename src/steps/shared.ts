@@ -3,7 +3,7 @@ import { Array, Effect, Option, pipe, Schema, String } from "effect";
 import { commentAnswering } from "../comment-answering";
 
 /** The steps' builder: it types each step's run by the services its `access` lists. */
-export const step = Workflow.stepsOf(commentAnswering.task, commentAnswering.modelGroups);
+export const step = Workflow.stepsWithModelsOf(commentAnswering.task, commentAnswering.modelGroups);
 
 /**
  * How a run that fails (the organization's server or the agent's provider unreachable) is tried again before it parks

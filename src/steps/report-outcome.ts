@@ -1,5 +1,5 @@
-import { FileStore, WorkflowComments } from "@jive-sh/workflow-platform";
-import { Effect, Option } from "effect";
+import { FileStore, WorkflowComments, Workflow } from "@jive-sh/workflow-platform";
+import { Effect, Option, pipe } from "effect";
 import { outcomeText } from "../rules";
 import { RETRIES, readTaskFile, step, WORK_FILE, workReportOf } from "./shared";
 
@@ -9,25 +9,27 @@ import { RETRIES, readTaskFile, step, WORK_FILE, workReportOf } from "./shared";
  * Check work's `workProblems`, so the conversation never says "working on it" for work that stopped.
  */
 export const reportOutcome = step.code({
-  activity: {
+  ...Workflow.STEP_DEFAULTS,
+  maybeActivity: Option.some({
+    ...Workflow.ACTIVITY_DEFAULTS,
     title: "Report the outcome",
     description: "Update the acknowledgement with the result or the reason work stopped.",
-    question: "How did the work end?",
+    maybeQuestion: Option.some("How did the work end?"),
     effects: [{ op: "action", resource: "workflow-diagram", name: "edit" }],
-  },
+  }),
   endStates: ["done", "stopped", "failed"],
-  access: { services: [WorkflowComments.WorkflowComments, FileStore.FileStore] },
-  retries: RETRIES,
+  access: { ...Workflow.NO_ACCESS, services: [WorkflowComments.WorkflowComments, FileStore.FileStore] },
+  maybeRetries: Option.some(RETRIES),
   run: function* (task) {
     const acknowledgement = yield* Effect.fromOption(task.fields.acknowledgement, () => "Report outcome has no acknowledgement to edit");
     const comments = yield* WorkflowComments.WorkflowComments;
     if (Option.contains(task.fields.workResult, "done")) {
       const report = yield* workReportOf(yield* readTaskFile({ files: task.files, name: WORK_FILE }));
       yield* comments.edit({ comment: acknowledgement, text: outcomeText({ kind: "done", report }) });
-      return { endState: "done" as const, note: `done in ${report.link}` };
+      return pipe(Workflow.outcome("done"), Workflow.withNote(`done in ${report.link}`));
     }
     const why = Option.getOrElse(task.fields.workProblems, () => "the work report never passed its check");
     yield* comments.edit({ comment: acknowledgement, text: outcomeText({ kind: "failed", why }) });
-    return { endState: "stopped" as const, note: `stopped: ${why}` };
+    return pipe(Workflow.outcome("stopped"), Workflow.withNote(`stopped: ${why}`));
   },
 });

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { Option } from "effect";
 import {
   alreadyTakenUp,
   bulletProblems,
@@ -66,8 +67,16 @@ describe("approved work", () => {
     text,
     createdAt: 1,
     reactions: [],
+    maybeEditedAt: Option.none(),
   });
-  const person = (id: string, text: string) => ({ id, author: { kind: "person" as const, account: "member" }, text, createdAt: 1, reactions: [] });
+  const person = (id: string, text: string) => ({
+    id,
+    author: { kind: "person" as const, account: "member" },
+    text,
+    createdAt: 1,
+    reactions: [],
+    maybeEditedAt: Option.none(),
+  });
 
   test.each([
     { name: "no acknowledgement after the plan", after: [person("c3", "yes")], takenUp: false },

@@ -1,5 +1,5 @@
-import { FileStore } from "@jive-sh/workflow-platform";
-import { Effect, Option, Result } from "effect";
+import { FileStore, Workflow } from "@jive-sh/workflow-platform";
+import { Effect, Option, Result, pipe } from "effect";
 import { workReportProblems } from "../rules";
 import { readTaskFile, step, WORK_FILE, workReportOf } from "./shared";
 
@@ -10,20 +10,27 @@ import { readTaskFile, step, WORK_FILE, workReportOf } from "./shared";
  * `workProblems`.
  */
 export const checkWork = step.code({
-  activity: {
+  ...Workflow.STEP_DEFAULTS,
+  maybeActivity: Option.some({
+    ...Workflow.ACTIVITY_DEFAULTS,
     title: "Check the report",
     description: "Verify that the report describes the result and links to it.",
-    question: "Does the report pass?",
-  },
+    maybeQuestion: Option.some("Does the report pass?"),
+  }),
   endStates: ["ok", "again", "givenUp"],
-  access: { services: [FileStore.FileStore] },
+  access: { ...Workflow.NO_ACCESS, services: [FileStore.FileStore] },
   run: function* (task) {
     const words = yield* readTaskFile({ files: task.files, name: WORK_FILE });
     const parsed = yield* Effect.result(workReportOf(words));
     const problems = Result.isSuccess(parsed) ? workReportProblems(parsed.success) : [parsed.failure];
-    if (problems.length === 0) return { endState: "ok" as const, fields: { workResult: Option.some("done" as const), workProblems: Option.none() } };
+    if (problems.length === 0)
+      return pipe(Workflow.outcome("ok"), Workflow.withFields({ workResult: Option.some("done" as const), workProblems: Option.none() }));
     // A third report that fails leaves through givenUp, as the platform decides; Report outcome then says why.
     const why = problems.join("; ");
-    return { endState: "again" as const, fields: { workResult: Option.some("failed" as const), workProblems: Option.some(why) }, note: why };
+    return pipe(
+      Workflow.outcome("again"),
+      Workflow.withFields({ workResult: Option.some("failed" as const), workProblems: Option.some(why) }),
+      Workflow.withNote(why),
+    );
   },
 });
