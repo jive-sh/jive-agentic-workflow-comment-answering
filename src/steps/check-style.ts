@@ -1,6 +1,6 @@
 import { FileStore, Resources } from "@jive-sh/workflow-platform"
 import { Effect } from "effect"
-import { classifierClient } from "jive-abstract-resource-provider-classifier/client/index.ts"
+import { classifierClient } from "jive-resource-provider-classifier/client/index.ts"
 import { bulletProblems } from "../rules"
 import { styleProblems, styleQuestions } from "../style-questions"
 import { DRAFT_FILE, draftOf, RETRIES, readTaskFile, STYLE_JUDGE, step } from "./shared"

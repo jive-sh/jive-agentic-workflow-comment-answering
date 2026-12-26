@@ -1,4 +1,4 @@
-import type { ChoiceQuestion } from "jive-abstract-resource-provider-classifier/client/index.ts"
+import type { ChoiceQuestion } from "jive-resource-provider-classifier/client/index.ts"
 import { partsOf, quoted, type ReplyPart } from "./rules"
 
 /**
