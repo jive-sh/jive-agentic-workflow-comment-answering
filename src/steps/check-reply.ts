@@ -1,5 +1,5 @@
 import { FileStore } from "@jive-sh/workflow-platform"
-import { Effect, Result } from "effect"
+import { Effect, Option, Result } from "effect"
 import { draftProblems } from "../rules"
 import { DRAFT_FILE, draftOf, readTaskFile, step } from "./shared"
 
@@ -21,7 +21,7 @@ export const checkReply = step.code({
     const words = yield* readTaskFile({ files: task.files, name: DRAFT_FILE })
     const parsed = yield* Effect.result(draftOf(words))
     const problems = Result.isSuccess(parsed) ? draftProblems(parsed.success) : [parsed.failure]
-    if (problems.length === 0 && Result.isSuccess(parsed)) return { endState: "ok" as const, fields: { replyKind: parsed.success.kind } }
+    if (problems.length === 0 && Result.isSuccess(parsed)) return { endState: "ok" as const, fields: { replyKind: Option.some(parsed.success.kind) } }
     return { endState: "again" as const, note: problems.join("; ") }
   },
 })

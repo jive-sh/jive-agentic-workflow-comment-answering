@@ -1,5 +1,5 @@
 import { FileStore, WorkflowComments } from "@jive-sh/workflow-platform"
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
 import { outcomeText } from "../rules"
 import { RETRIES, readTaskFile, step, WORK_FILE, workReportOf } from "./shared"
 
@@ -21,15 +21,14 @@ export const reportOutcome = step.code({
   access: { services: [WorkflowComments.WorkflowComments, FileStore.FileStore] },
   retries: RETRIES,
   run: function* (task) {
-    const acknowledgement = task.fields.acknowledgement
-    if (acknowledgement === null) return yield* Effect.fail("Report outcome has no acknowledgement to edit")
+    const acknowledgement = yield* Effect.fromOption(task.fields.acknowledgement, () => "Report outcome has no acknowledgement to edit")
     const comments = yield* WorkflowComments.WorkflowComments
-    if (task.fields.workResult === "done") {
+    if (Option.contains(task.fields.workResult, "done")) {
       const report = yield* workReportOf(yield* readTaskFile({ files: task.files, name: WORK_FILE }))
       yield* comments.edit({ comment: acknowledgement, text: outcomeText({ kind: "done", report }) })
       return { endState: "done" as const, note: `done in ${report.link}` }
     }
-    const why = task.fields.workProblems ?? "the work report never passed its check"
+    const why = Option.getOrElse(task.fields.workProblems, () => "the work report never passed its check")
     yield* comments.edit({ comment: acknowledgement, text: outcomeText({ kind: "failed", why }) })
     return { endState: "stopped" as const, note: `stopped: ${why}` }
   },

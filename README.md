@@ -172,6 +172,11 @@ All steps except Check reply and Check work allow three attempts a minute apart 
 `workflow-platform-v1` (1.18.1). This keeps the original definition on its compatible platform even when
 the consuming organization installs version 4 at the package root.
 
-CI runs `bun run jive:cicd:build` before `bun run jive:cicd:audit`. The audit type-checks the package and
-scripts, runs both workflows with simulated services, and loads the built package's root, `/workflow-names`
-and `/workflows` exports in the same combination the organization uses. Tests make no model calls.
+CI runs `bun run jive:cicd:build` before `bun run jive:cicd:audit`, which needs the built package. The audit
+type-checks the package and scripts, lints them, checks their format, runs both workflows with simulated services, and
+loads the built package's root, `/workflow-names` and `/workflows` exports in the same combination the organization
+uses. Tests make no model calls.
+
+A task can wait at any step while an organization installs a new version. A field no step has set yet is stored as
+`null`, or has no key before the first step writes, and is `Option.none()` to a step. The
+[stored task tests](src/stored-tasks.test.ts) pin what each step reads and writes as the JSON 0.7.1 stored.

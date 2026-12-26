@@ -1,3 +1,4 @@
+import { Array, Effect, Option, Record } from "effect"
 import type { ChoiceQuestion } from "jive-resource-provider-classifier/client/index.ts"
 import { partsOf, quoted, type ReplyPart } from "./rules"
 
@@ -67,7 +68,8 @@ interface Asked {
   readonly key: string
   readonly question: ChoiceQuestion
   readonly passing: string
-  readonly reasonOf: (label: string) => string
+  /** Why that option sends the draft back; none for an option the question doesn't have. */
+  readonly reasonOf: (label: string) => Option.Option<string>
 }
 
 const choiceOf = (input: { readonly question: StyleQuestion; readonly part: string }): ChoiceQuestion => ({
@@ -79,15 +81,14 @@ const choiceOf = (input: { readonly question: StyleQuestion; readonly part: stri
   },
 })
 
-/** A failing option's reason; the classifier's client already refused a choice outside the question's options. */
-const reasonIn = (input: { readonly question: StyleQuestion; readonly label: string }): string => input.question.failing[input.label]!.reason
+const reasonIn = (input: { readonly question: StyleQuestion; readonly label: string }) => Option.map(Record.get(input.question.failing, input.label), ({ reason }) => reason)
 
 const askedOfPart = (part: ReplyPart): ReadonlyArray<Asked> =>
   Object.entries(PART_QUESTIONS).map(([name, question]) => ({
     key: `${part.kind.toLowerCase()}${part.number}_${name}`,
     question: choiceOf({ question, part: part.text }),
     passing: question.passing.label,
-    reasonOf: (label) => `${part.kind} ${part.number} (${quoted({ text: part.text, most: 60 })}): ${reasonIn({ question, label })}`,
+    reasonOf: (label) => Option.map(reasonIn({ question, label }), (reason) => `${part.kind} ${part.number} (${quoted({ text: part.text, most: 60 })}): ${reason}`),
   }))
 
 /** Every question asked of a draft's text: three of each part, then one of the whole reply. Pure. */
@@ -102,10 +103,15 @@ export const styleQuestions = (text: string): Readonly<Record<string, ChoiceQues
 
 /**
  * Why Jev's answers send the draft back, one reason per question whose chosen option isn't its passing one. The
- * classifier's client already refused answers missing a question or choosing outside its options. Pure.
+ * classifier's client already refuses answers missing a question or choosing outside its options; one that got here fails.
  */
-export const styleProblems = (input: { readonly text: string; readonly answers: Readonly<Record<string, { readonly choice: string }>> }): ReadonlyArray<string> =>
-  askedOf(input.text).flatMap((asked) => {
-    const choice = input.answers[asked.key]!.choice
-    return choice === asked.passing ? [] : [asked.reasonOf(choice)]
-  })
+export const styleProblems = Effect.fn(function* (input: { readonly text: string; readonly answers: Readonly<Record<string, { readonly choice: string }>> }) {
+  const problems = yield* Effect.forEach(askedOf(input.text), ({ key, passing, reasonOf }) =>
+    Effect.gen(function* () {
+      const { choice } = yield* Effect.fromOption(Record.get(input.answers, key), () => `the classifier gave no answer for ${key}`)
+      if (choice === passing) return Option.none()
+      return Option.some(yield* Effect.fromOption(reasonOf(choice), () => `the classifier chose ${choice} for ${key}, which is none of its options`))
+    }),
+  )
+  return Array.getSomes(problems)
+})

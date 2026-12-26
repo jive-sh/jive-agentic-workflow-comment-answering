@@ -1,4 +1,5 @@
 import { AgentRunner, WorkflowComments } from "@jive-sh/workflow-platform"
+import { Option } from "effect"
 import { AGENT, AGENT_PREFIX, MOST_REPLY_CHARACTERS, STYLE_GUIDE } from "../rules"
 import { DRAFT_FILE, RETRIES, step } from "./shared"
 
@@ -38,7 +39,7 @@ export const answer = step.agent({
   run: function* (task) {
     const comments = yield* WorkflowComments.WorkflowComments
     const read = yield* comments.get({ comment: task.fields.comment })
-    const sentBack = task.notes.filter((note) => note.step !== undefined && SENDS_BACK.includes(note.step)).map((note) => note.note)
+    const sentBack = task.notes.filter((note) => Option.exists(Option.fromUndefinedOr(note.step), (step) => SENDS_BACK.includes(step))).map((note) => note.note)
     const conversation = read.comments
       .map((comment) => `[${comment.id}] ${comment.author.kind === "agent" ? `agent ${comment.author.agent}` : `person ${comment.author.account}`}: ${comment.text}`)
       .join("\n\n")

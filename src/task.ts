@@ -1,8 +1,11 @@
 import { TaskSchema } from "@jive-sh/workflow-platform"
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 
-/** A field every pass starts from empty: null, which a later step writes (an absent key can't be unset). */
-const emptyUntilSet = <S extends Schema.Top>(schema: S) => Schema.NullOr(schema).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null)))
+/**
+ * A field every pass starts from empty, which a later step writes. A step reads and writes it as an Option. It is stored as
+ * null while it is empty, and a task no step has written to yet has no key for it.
+ */
+const emptyUntilSet = <S extends Schema.Constraint>(schema: S) => Schema.OptionFromNullOr(schema).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(Option.none())))
 
 /**
  * One comment to answer. The task carries only references: where the comment is (`source`), which comment, and what

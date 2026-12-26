@@ -1,4 +1,5 @@
 import type { WorkflowComments } from "@jive-sh/workflow-platform"
+import { Array, Option } from "effect"
 
 /**
  * Alex's rules for talking to the agent, carried over from skill-sync's comment watch. Every agent post starts with
@@ -61,8 +62,8 @@ export const isAcknowledgement = (comment: Comment): boolean =>
 
 /** Whether the plan was already approved and taken up: an acknowledgement follows it in its conversation. Pure. */
 export const alreadyTakenUp = (input: { readonly plan: string; readonly comments: ReadonlyArray<Comment> }): boolean => {
-  const at = input.comments.findIndex((one) => one.id === input.plan)
-  return at >= 0 && input.comments.slice(at + 1).some(isAcknowledgement)
+  const maybeAt = Array.findFirstIndex(input.comments, (one) => one.id === input.plan)
+  return Option.exists(maybeAt, (at) => input.comments.slice(at + 1).some(isAcknowledgement))
 }
 
 /** What a comment asks of the workflow. */
@@ -83,10 +84,10 @@ export const decide = (input: { readonly event: "comment" | "reaction"; readonly
     return isPlan(comment) && approvedByPerson ? approving(comment.id) : { kind: "notForAgent", why: "the reaction is no person's 👍 on a plan" }
   }
   if (isAgentPost(comment)) return { kind: "notForAgent", why: "it is an agent's post" }
-  const earlier = input.comments.slice(0, Math.max(0, input.comments.findIndex((one) => one.id === comment.id)))
-  const newestAgentPost = [...earlier].reverse().find(isAgentPost)
-  if (newestAgentPost !== undefined && isPlan(newestAgentPost) && saysYes(comment.text)) return approving(newestAgentPost.id)
-  return { kind: "forAgent" }
+  const maybeAt = Array.findFirstIndex(input.comments, (one) => one.id === comment.id)
+  const maybeNewestAgentPost = Option.flatMap(maybeAt, (at) => Array.findLast(input.comments.slice(0, at), isAgentPost))
+  const maybePlan = Option.filter(maybeNewestAgentPost, (post) => isPlan(post) && saysYes(comment.text))
+  return Option.match(maybePlan, { onNone: () => ({ kind: "forAgent" }), onSome: (plan) => approving(plan.id) })
 }
 
 /** A draft as the agent writes it. */
@@ -133,12 +134,13 @@ export interface ReplyPart {
  */
 export const partsOf = (text: string): ReadonlyArray<ReplyPart> => {
   const blocks: Array<{ readonly kind: ReplyPart["kind"]; readonly lines: Array<string> }> = []
-  let current: { readonly kind: ReplyPart["kind"]; readonly lines: Array<string> } | null = null
+  let isBlockOpen = false
   for (const line of text.split("\n")) {
-    if (BULLET.test(line)) blocks.push((current = { kind: "Bullet", lines: [line.replace(BULLET, "")] }))
-    else if (line.trim() === "") current = null
-    else if (current !== null) current.lines.push(line.trim())
-    else blocks.push((current = { kind: "Paragraph", lines: [line.trim()] }))
+    const words = line.trim()
+    if (BULLET.test(line)) blocks.push({ kind: "Bullet", lines: [line.replace(BULLET, "")] })
+    else if (words !== "" && !isBlockOpen) blocks.push({ kind: "Paragraph", lines: [words] })
+    else if (words !== "") for (const open of blocks.slice(-1)) open.lines.push(words)
+    isBlockOpen = words !== ""
   }
   const numbered = { Bullet: 0, Paragraph: 0 }
   return blocks
@@ -157,7 +159,7 @@ export const sentencesIn = (bullet: string): number => {
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     // A full stop right after a link ends its sentence; it is no part of the link.
     .replace(/<?https?:\/\/\S+?>?(?=[.!?]*(?:[\s)]|$))/g, "link")
-  return Math.max(1, (prose.match(/[.!?]+(?=\s|$)/g) ?? []).length)
+  return Math.max(1, [...prose.matchAll(/[.!?]+(?=\s|$)/g)].length)
 }
 
 /** `text` cut to `most` characters, with … when it was longer. Pure. */

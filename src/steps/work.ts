@@ -1,5 +1,5 @@
 import { AgentRunner, WorkflowComments } from "@jive-sh/workflow-platform"
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
 import { AGENT, MOST_REPLY_CHARACTERS } from "../rules"
 import { RETRIES, step, WORK_FILE } from "./shared"
 
@@ -34,11 +34,10 @@ export const work = step.agent({
   access: { services: [AgentRunner.AgentRunner, WorkflowComments.WorkflowComments] },
   retries: RETRIES,
   run: function* (task) {
-    const plan = task.fields.plan
-    if (plan === null) return yield* Effect.fail("an approval reached Work with no plan")
+    const plan = yield* Effect.fromOption(task.fields.plan, () => "an approval reached Work with no plan")
     const comments = yield* WorkflowComments.WorkflowComments
     const read = yield* comments.get({ comment: plan })
-    const sentBack = task.notes.filter((note) => note.step === "checkWork").map((note) => note.note)
+    const sentBack = task.notes.filter((note) => Option.contains(Option.fromUndefinedOr(note.step), "checkWork")).map((note) => note.note)
     const conversation = read.comments
       .map((comment) => `[${comment.id}] ${comment.author.kind === "agent" ? `agent ${comment.author.agent}` : `person ${comment.author.account}`}: ${comment.text}`)
       .join("\n\n")

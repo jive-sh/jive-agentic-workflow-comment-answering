@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { alreadyTakenUp, bulletProblems, bulletsOf, draftProblems, outcomeText, partsOf, replyText, saysYes, sentencesIn, STYLE_GUIDE, tagsAgent, workReportProblems } from "./rules"
+import { alreadyTakenUp, bulletProblems, bulletsOf, decide, draftProblems, outcomeText, partsOf, replyText, saysYes, sentencesIn, STYLE_GUIDE, tagsAgent, workReportProblems } from "./rules"
 
 describe("tagsAgent", () => {
   test.each([
@@ -57,6 +57,12 @@ describe("approved work", () => {
     { name: "a person quoting the acknowledgement", after: [person("c3", "🤖: Plan is approved, working on it...")], takenUp: false },
   ])("a plan with $name is taken up: $takenUp", ({ after, takenUp }) => {
     expect(alreadyTakenUp({ plan: "c2", comments: [person("c1", "do it"), agentPost("c2", "🤖: **Plan**\n\n1."), ...after] })).toBe(takenUp)
+  })
+
+  test("a plan or an approval that is not in the conversation it was read with counts for nothing", () => {
+    const comments = [person("c1", "do it"), agentPost("c2", "🤖: **Plan**\n\n1."), agentPost("c3", "🤖: Plan is approved, working on it...")]
+    expect(alreadyTakenUp({ plan: "c9", comments })).toBe(false)
+    expect(decide({ event: "comment", comment: person("c9", "yes"), comments: comments.slice(0, 2) })).toEqual({ kind: "forAgent" })
   })
 
   test.each([

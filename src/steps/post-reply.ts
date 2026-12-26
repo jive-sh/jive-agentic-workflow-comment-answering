@@ -1,5 +1,5 @@
 import { FileStore, WorkflowComments } from "@jive-sh/workflow-platform"
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
 import { AGENT, replyKey, replyText, SEEN } from "../rules"
 import { DRAFT_FILE, draftOf, RETRIES, readTaskFile, step } from "./shared"
 
@@ -30,7 +30,7 @@ export const postReply = step.code({
     yield* Effect.logInfo(`posted ${posted.comment}${posted.created ? "" : ", which was already there"}`)
     return {
       endState: draft.kind === "plan" ? ("planned" as const) : ("answered" as const),
-      fields: { posted: posted.comment },
+      fields: { posted: Option.some(posted.comment) },
       note: posted.created ? `posted ${posted.comment}` : `the reply ${posted.comment} was already posted`,
     }
   },

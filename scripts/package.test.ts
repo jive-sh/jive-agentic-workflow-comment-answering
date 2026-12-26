@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test"
 import { BunServices } from "@effect/platform-bun"
 import { problemsOf } from "@jive-sh/workflow-platform"
-import { Effect, FileSystem, Path, pipe } from "effect"
+import { Effect, FileSystem, Option, Path, pipe } from "effect"
 import manifest from "../dist/base/package.json"
 import source from "../package.json"
-import { FakeComments, runTask, ScriptedAgent, ScriptedJev } from "../src/testing/harness"
+import { FakeComments, RUN_DEFAULTS, runTask, ScriptedAgent, ScriptedJev } from "../src/testing/harness"
 
 // The organization imports emitted JavaScript at the root and the generated TypeScript at both subpaths.
 const entry = (path: string) => new URL(path, new URL("../dist/base/", import.meta.url)).href
@@ -45,17 +45,17 @@ test("the built package installs the original nine-step worker alongside the new
   } })
   expect(problemsOf(workflow.graph)).toEqual([])
   expect(workflow.graph.steps).toHaveLength(9)
-  for (const line of workflow.graph.lines) expect(line.guard).toBeTruthy()
+  for (const line of workflow.graph.lines) expect(line).toHaveProperty("guard", expect.stringMatching(/\S/))
   expect(Object.keys(workflow.runnableSteps)).toEqual([
     "decide", "markSeen", "answer", "checkReply", "postReply", "acknowledge", "work", "checkWork", "reportOutcome",
   ])
-  expect(workflow.graph.resources).toBeUndefined()
-  expect(workflow.graph.modelGroups).toBeUndefined()
+  expect(workflow.graph).not.toHaveProperty("resources")
+  expect(workflow.graph).not.toHaveProperty("modelGroups")
   const comments = new FakeComments()
   const comment = comments.add({ author: { kind: "person", account: "alex" }, text: "Change the limit." })
   const jev = new ScriptedJev()
   const agent = new ScriptedAgent([JSON.stringify({ kind: "plan", text: "Change the limit." })])
-  const plan = await runTask({ workflow, comments, agent, jev, fields: { source: "workflow-diagram", comment, event: "comment" } })
+  const plan = await runTask({ ...RUN_DEFAULTS, workflow, comments, agent, jev, fields: { source: "workflow-diagram", comment, event: "comment" } })
   expect(plan.trace).toEqual(["decide", "markSeen", "answer", "checkReply", "postReply"])
   expect(plan.end).toBe("planned")
   expect(plan.selections).toEqual([])
@@ -64,7 +64,7 @@ test("the built package installs the original nine-step worker alongside the new
   comments.personReacts({ comment: "c2", emoji: "👍" })
   const worker = new ScriptedAgent([JSON.stringify({ summary: "Changed the limit.", link: "https://example.org/change" })])
   const done = await runTask({
-    workflow, comments, agent: worker, jev, runTwice: "acknowledge",
+    ...RUN_DEFAULTS, workflow, comments, agent: worker, jev, maybeRunTwice: Option.some("acknowledge"),
     fields: { source: "workflow-diagram", comment: "c2", event: "reaction" },
   })
   expect(done.trace).toEqual(["decide", "acknowledge", "work", "checkWork", "reportOutcome"])

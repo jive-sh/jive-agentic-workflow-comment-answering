@@ -1,5 +1,5 @@
 import { FileStore } from "@jive-sh/workflow-platform"
-import { Effect, Result } from "effect"
+import { Effect, Option, Result } from "effect"
 import { workReportProblems } from "../rules"
 import { readTaskFile, step, WORK_FILE, workReportOf } from "./shared"
 
@@ -21,9 +21,9 @@ export const checkWork = step.code({
     const words = yield* readTaskFile({ files: task.files, name: WORK_FILE })
     const parsed = yield* Effect.result(workReportOf(words))
     const problems = Result.isSuccess(parsed) ? workReportProblems(parsed.success) : [parsed.failure]
-    if (problems.length === 0) return { endState: "ok" as const, fields: { workResult: "done" as const, workProblems: null } }
+    if (problems.length === 0) return { endState: "ok" as const, fields: { workResult: Option.some("done" as const), workProblems: Option.none() } }
     // A third report that fails leaves through givenUp, as the platform decides; Report outcome then says why.
     const why = problems.join("; ")
-    return { endState: "again" as const, fields: { workResult: "failed" as const, workProblems: why }, note: why }
+    return { endState: "again" as const, fields: { workResult: Option.some("failed" as const), workProblems: Option.some(why) }, note: why }
   },
 })

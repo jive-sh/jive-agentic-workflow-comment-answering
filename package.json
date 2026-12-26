@@ -2,13 +2,13 @@
   "$schema": "./package.schema.json",
   "name": "jive-agentic-workflow-comment-answering",
   "description": "The comment answering workflow: a comment left on a workflow diagram element becomes a task; the agent answers it or posts a plan, and the reply is posted once.",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "license": "MIT",
   "type": "module",
   "scripts": {
     "jive:cicd:get-config": "jive-agentic-workflow cicd get-config",
     "jive:cicd:build": "bun run prepare:legacy && jive-agentic-workflow cicd build",
-    "jive:cicd:audit": "tsc --noEmit -p tsconfig.audit.json && bun test src scripts",
+    "jive:cicd:audit": "jive-agentic-workflow cicd audit",
     "jive:cicd:deploy:plan": "jive-agentic-workflow cicd deploy-plan",
     "jive:cicd:upload-artifacts": "jive-agentic-workflow cicd upload-artifacts",
     "jive:cicd:deploy": "jive-agentic-workflow cicd deploy",
@@ -56,7 +56,7 @@
     "comment-answering-v04": "npm:jive-agentic-workflow-comment-answering@0.4.0",
     "convex": "^1.51.0",
     "effect": "4.1.7",
-    "jive-abstract-agentic-workflow": "0.8.0",
+    "jive-abstract-agentic-workflow": "0.9.0",
     "typescript": "^5.9.3"
   },
   "dependencies": {

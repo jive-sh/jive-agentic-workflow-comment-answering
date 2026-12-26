@@ -1,5 +1,5 @@
 import { FileStore, Resources } from "@jive-sh/workflow-platform"
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
 import { classifierClient } from "jive-resource-provider-classifier/client/index.ts"
 import { bulletProblems } from "../rules"
 import { styleProblems, styleQuestions } from "../style-questions"
@@ -27,11 +27,11 @@ export const checkStyle = step.code({
   access: { services: [FileStore.FileStore, Resources.Resources] },
   retries: RETRIES,
   run: function* (task) {
-    if (!task.modelChoice) return yield* Effect.fail("Check style requires a selected classifier")
+    const { resource } = yield* Effect.fromOption(Option.fromUndefinedOr(task.modelChoice), () => "Check style requires a selected classifier")
     const draft = yield* draftOf(yield* readTaskFile({ files: task.files, name: DRAFT_FILE }))
     const text = draft.text.trim()
-    const judged = yield* classifierClient({ resource: task.modelChoice.resource }).ask({ state: { reply: text }, questions: styleQuestions(text) })
-    const problems = [...bulletProblems(text), ...styleProblems({ text, answers: judged.answers })]
+    const judged = yield* classifierClient({ resource }).ask({ state: { reply: text }, questions: styleQuestions(text) })
+    const problems = [...bulletProblems(text), ...(yield* styleProblems({ text, answers: judged.answers }))]
     if (problems.length === 0) return { endState: "ok" as const }
     return { endState: "again" as const, note: problems.join("; ") }
   },

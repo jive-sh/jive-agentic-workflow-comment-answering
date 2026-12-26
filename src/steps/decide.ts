@@ -1,4 +1,5 @@
 import { WorkflowComments } from "@jive-sh/workflow-platform"
+import { Option } from "effect"
 import { decide as decideComment } from "../rules"
 import { RETRIES, step } from "./shared"
 
@@ -29,7 +30,7 @@ export const decide = step.code({
       case "notForAgent":
         return { endState: "notForAgent" as const, note: `not for the agent: ${decision.why}` }
       case "approves":
-        return { endState: "approves" as const, fields: { plan: decision.plan }, note: `approves the plan ${decision.plan}` }
+        return { endState: "approves" as const, fields: { plan: Option.some(decision.plan) }, note: `approves the plan ${decision.plan}` }
     }
   },
 })
