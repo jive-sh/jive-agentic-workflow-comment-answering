@@ -126,7 +126,7 @@ All steps except Check reply and Check work allow three attempts a minute apart 
 `failed`. The revision loops have separate limits. The BPMN start event names the input queue. Each outcome's
 `name` is its stable ID and its `jive:guard` names the outgoing queue, including when two outcomes converge.
 
-## Alex's rules, from skill-sync's comment watch
+## The rules for replies, from skill-sync's comment watch
 
 - Every agent post starts with `🤖:`. A post that does is never for the agent, whoever wrote it, and neither is one
   that is exactly "...".
@@ -159,7 +159,7 @@ All steps except Check reply and Check work allow three attempts a minute apart 
 
 - **Where Work runs.** Work runs the agent through the organization's `AgentRunner` in the working folder of the
   worker that takes it (`WORK_FOLDER`, "."). Which worker that is, what it holds there (a checkout of the repository
-  the plan changes), and how the result becomes a proposal people see wait on two decisions of Alex's: where the
+  the plan changes), and how the result becomes a proposal people see wait on two decisions: where the
   agent runs, and how a step reaches a connector. Until a worker with an agent takes the workflow's steps, its tasks
   wait at Decide.
 - **Other sources.** Google Docs subtabs, GitHub pull requests and Confluence pages, each through a connector the

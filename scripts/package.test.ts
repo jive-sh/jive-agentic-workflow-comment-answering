@@ -72,7 +72,7 @@ test("the built package installs the original nine-step worker alongside the new
   expect(workflow.graph).not.toHaveProperty("resources");
   expect(workflow.graph).not.toHaveProperty("modelGroups");
   const comments = new FakeComments();
-  const comment = comments.add({ author: { kind: "person", account: "alex" }, text: "Change the limit." });
+  const comment = comments.add({ author: { kind: "person", account: "member" }, text: "Change the limit." });
   const jev = new ScriptedJev();
   const agent = new ScriptedAgent([JSON.stringify({ kind: "plan", text: "Change the limit." })]);
   const plan = await runTask({ ...RUN_DEFAULTS, workflow, comments, agent, jev, fields: { source: "workflow-diagram", comment, event: "comment" } });

@@ -67,7 +67,7 @@ describe("approved work", () => {
     createdAt: 1,
     reactions: [],
   });
-  const person = (id: string, text: string) => ({ id, author: { kind: "person" as const, account: "alex" }, text, createdAt: 1, reactions: [] });
+  const person = (id: string, text: string) => ({ id, author: { kind: "person" as const, account: "member" }, text, createdAt: 1, reactions: [] });
 
   test.each([
     { name: "no acknowledgement after the plan", after: [person("c3", "yes")], takenUp: false },
@@ -188,7 +188,7 @@ describe("bulletProblems", () => {
     expect(bulletProblems(text)).toEqual(problems);
   });
 
-  test("the style guide is Alex's text, with the bullet limit", () => {
+  test("the style guide holds its text, with the bullet limit", () => {
     expect(STYLE_GUIDE)
       .toBe(`- As short as possible while complete: only what the person needs to understand or approve; never what stays unchanged, mechanics, or restated context.
 - Plain English a reader understands cold: complete sentences, no jargon or internal ids without a link.

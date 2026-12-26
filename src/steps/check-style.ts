@@ -6,7 +6,7 @@ import { styleProblems, styleQuestions } from "../style-questions";
 import { DRAFT_FILE, draftOf, RETRIES, readTaskFile, STYLE_JUDGE, step } from "./shared";
 
 /**
- * CHECK STYLE: holds a draft Check reply passed to Alex's style guide. Code counts each bullet's sentences; Jev judges
+ * CHECK STYLE: holds a draft Check reply passed to the style guide. Code counts each bullet's sentences; Jev judges
  * each part of the reply for whether the person needs it, whether it reads plainly and whether it links what it names,
  * and the whole reply for whether it could be shorter. A draft that passes goes on to be posted. Any other goes back to
  * Answer with one reason per failure, on the line `again`, which the diagram caps at two travels: the third draft that

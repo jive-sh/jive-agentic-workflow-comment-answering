@@ -2,7 +2,7 @@ import type { WorkflowComments } from "@jive-sh/workflow-platform";
 import { Array, Option } from "effect";
 
 /**
- * Alex's rules for talking to the agent, carried over from skill-sync's comment watch. Every agent post starts with
+ * The rules for talking to the agent, carried over from skill-sync's comment watch. Every agent post starts with
  * `🤖:`, so a post that does is never for the agent, whoever wrote it. A plan starts `🤖: **Plan**`, and a person approves
  * it with a reply of "yes" (or "@clanker yes") or a 👍. Pure.
  */
@@ -26,7 +26,7 @@ type Comment = WorkflowComments.WorkflowComment;
 
 /**
  * Whether a post is an agent's: posted by an agent, starting with 🤖 (with or without the colon), or exactly "...",
- * which another automation on Alex's account posts to say it saw a comment.
+ * which another automation on the person's account posts to say it saw a comment.
  */
 export const isAgentPost = (comment: Comment): boolean =>
   comment.author.kind === "agent" || comment.text.trimStart().startsWith("🤖") || comment.text.trim() === "...";
@@ -112,7 +112,7 @@ export const draftProblems = (draft: Draft): ReadonlyArray<string> => {
 /** The most sentences a bullet may hold: a person reviews hundreds of replies at once, and links carry the detail. */
 export const SENTENCES_PER_BULLET = 2;
 
-/** Alex's style guide for every reply, which Answer writes to and Check style holds drafts to. */
+/** The style guide for every reply, which Answer writes to and Check style holds drafts to. */
 export const STYLE_GUIDE = `- As short as possible while complete: only what the person needs to understand or approve; never what stays unchanged, mechanics, or restated context.
 - Plain English a reader understands cold: complete sentences, no jargon or internal ids without a link.
 - Each bullet at most ${SENTENCES_PER_BULLET} sentences.
