@@ -144,7 +144,10 @@ export class ScriptedAgent implements AgentRunner.IAgentRunner {
 
 const ClassifyArguments = Schema.Struct({
   state: Schema.Unknown,
-  questions: Schema.Record(Schema.String, Schema.Struct({ criteria: Schema.Record(Schema.String, Schema.Unknown) })),
+  questions: Schema.Record(
+    Schema.String,
+    Schema.Struct({ type: Schema.String, instructions: Schema.String, criteria: Schema.Record(Schema.String, Schema.Unknown) }),
+  ),
 });
 
 /**

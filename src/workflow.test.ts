@@ -500,6 +500,15 @@ describe("Check style, the style guide", () => {
     // Jev was asked about the draft's text, every question of the reply in one request.
     expect(askedOf(judge, 1).state).toEqual({ reply: SHORT });
     expect(Object.keys(askedOf(judge, 1).questions)).toEqual(["bullet1_need", "bullet1_plain", "bullet1_links", "reply_short"]);
+    // As the organization's classifier takes them: each criterion is its text.
+    expect(askedOf(judge, 1).questions).toHaveProperty("reply_short", {
+      type: "choice",
+      instructions: "Does any part of this reply repeat another, or could a part be dropped without the person losing anything they need?",
+      criteria: {
+        short: "No: each part says something the others do not, and the person needs each one.",
+        longer: "Yes: two parts say the same thing, or a part adds nothing the person needs.",
+      },
+    });
   });
 
   test("after three drafts that miss the guide nothing is posted, and the notes say why", async () => {

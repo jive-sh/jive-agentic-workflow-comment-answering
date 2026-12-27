@@ -81,10 +81,7 @@ interface Asked {
 const choiceOf = (input: { readonly question: StyleQuestion; readonly part: string }): ChoiceQuestion => ({
   type: "choice",
   instructions: input.question.instructions(input.part),
-  criteria: {
-    [input.question.passing.label]: input.question.passing.criteria,
-    ...Object.fromEntries(Object.entries(input.question.failing).map(([label, option]) => [label, option.criteria])),
-  },
+  criteria: Record.map({ [input.question.passing.label]: input.question.passing, ...input.question.failing }, ({ criteria }) => Option.some(criteria)),
 });
 
 const reasonIn = (input: { readonly question: StyleQuestion; readonly label: string }) =>

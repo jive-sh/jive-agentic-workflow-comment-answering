@@ -36,18 +36,21 @@ describe("the questions Check style asks Jev", () => {
     expect(asked("bullet1_need")).toEqual({
       type: "choice",
       instructions: `This is one part of a reply an agent posts to a person's comment; the person reviews hundreds of these at once. What does this part hold? The part: "${PART}"`,
-      criteria: {
-        needed: "Something the person needs to understand or approve: an answer, a change that will be made, or a decision left to them.",
-        unchanged: "What stays the same, is not affected or needs no change.",
-        mechanics: "How the work is carried out, or why it is done that way, beyond what the person needs to approve it.",
-        restated: "Something the person already said or knows, or that another part of the reply already says.",
-      },
+      criteria: Record.map(
+        {
+          needed: "Something the person needs to understand or approve: an answer, a change that will be made, or a decision left to them.",
+          unchanged: "What stays the same, is not affected or needs no change.",
+          mechanics: "How the work is carried out, or why it is done that way, beyond what the person needs to approve it.",
+          restated: "Something the person already said or knows, or that another part of the reply already says.",
+        },
+        (criteria) => Option.some(criteria),
+      ),
     });
     expect(asked("bullet1_plain").instructions).toBe(`How does this part read to someone who has not seen the work? The part: "${PART}"`);
     expect(Object.keys(asked("bullet1_plain").criteria)).toEqual(["plain", "jargon", "fragments", "tangled"]);
     expect(asked("bullet1_plain").criteria).toHaveProperty(
       "jargon",
-      "Uses a term, internal name or id the reader can't know, with no link and no explanation; a linked name is fine.",
+      Option.some("Uses a term, internal name or id the reader can't know, with no link and no explanation; a linked name is fine."),
     );
     expect(asked("bullet1_links").instructions).toBe(`Does this part link what it names? The part: "${PART}"`);
     expect(Object.keys(asked("bullet1_links").criteria)).toEqual(["linked", "described"]);
@@ -55,8 +58,8 @@ describe("the questions Check style asks Jev", () => {
       type: "choice",
       instructions: "Does any part of this reply repeat another, or could a part be dropped without the person losing anything they need?",
       criteria: {
-        short: "No: each part says something the others do not, and the person needs each one.",
-        longer: "Yes: two parts say the same thing, or a part adds nothing the person needs.",
+        short: Option.some("No: each part says something the others do not, and the person needs each one."),
+        longer: Option.some("Yes: two parts say the same thing, or a part adds nothing the person needs."),
       },
     });
   });
