@@ -105,6 +105,7 @@ const work = async ({ step, task, comments, agent, files, others, runnableSteps 
     maybeLastFingerprint: Option.none(),
     maybeModelResource: Option.none(),
     maybeModelChoice: Option.none(),
+    maybeAffinityBranch: Option.none(),
     maybeResources: Option.none(),
   };
   const organization = new Organization(taken, comments, others);

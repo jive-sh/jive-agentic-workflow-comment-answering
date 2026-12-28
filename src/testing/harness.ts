@@ -265,6 +265,8 @@ export const runStep = <Fields extends object>(input: {
           notes: task.notes,
           lastFingerprint: Option.none(),
           maybeModelChoice: input.maybeModelChoice,
+          maybeAffinityBranch: Option.none(),
+          maybeGitCheckout: Option.none(),
           resources: {},
         }),
       );

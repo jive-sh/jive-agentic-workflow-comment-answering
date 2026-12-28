@@ -64,6 +64,7 @@ const asStepOfToday = (step: OriginalStep): RunnableStep<Fields, string, Service
   maybeInputsSettledBy: Option.none(),
   maybeSyncs: Option.none(),
   maybeRetention: Option.none(),
+  maybeAffinityBranch: Option.none(),
   run: function* ({ taskId, fields, files, notes, lastFingerprint }) {
     const given = yield* Effect.context<Services>();
     const said = yield* pipe(
