@@ -1,0 +1,19 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "github>jive-sh/.github"
+  ],
+  "packageRules": [
+    {
+      "description": "Freeze historical compatibility-test npm aliases at their pinned versions",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchDepNames": [
+        "workflow-platform-v1",
+        "comment-answering-v04"
+      ],
+      "enabled": false
+    }
+  ]
+}
