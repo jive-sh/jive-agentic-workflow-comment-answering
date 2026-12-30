@@ -19,6 +19,7 @@ export const withoutStyleJudge = (diagram: WorkflowGraph): InstalledWorkflow => 
     ...original,
     maybeReview: Option.none(),
     runnableSteps: originalSteps,
+    eventMappers: {},
     graph: {
       ...original.graph,
       ...Option.match(Option.fromUndefinedOr(diagram.title), { onNone: () => ({}), onSome: (title) => ({ title }) }),
