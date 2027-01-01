@@ -1,7 +1,11 @@
 import { AgentRunner, FileStore, type RunnableStep, Tasks, Workflow, WorkflowComments } from "@jive-sh/workflow-platform";
-import { Context, Effect, Option, pipe, Record } from "effect";
+import { Context, Effect, Option, pipe, Record, Schema } from "effect";
 import * as Original from "workflow-platform-v1";
 import { commentAnswering as original } from "./generated/v04/generated/workflows";
+import { acknowledge } from "./steps/acknowledge";
+import { checkWork } from "./steps/check-work";
+import { decide } from "./steps/decide";
+import { type CommentFields, commentTask } from "./task";
 
 type Fields = typeof original.task.fields.Type;
 type OriginalStep = (typeof original.runnableSteps)[string];
@@ -89,5 +93,42 @@ const asStepOfToday = (step: OriginalStep): RunnableStep<Fields, string, Service
   },
 });
 
+/** Today's step of a name whose rules 0.4.0's step lacks. */
+type TodaysStep = Pick<RunnableStep<CommentFields, string, Services>, "run">;
+
+/** A task's fields as stored, by name. */
+const StoredFields = Schema.Record(Schema.String, Schema.Unknown);
+
+/**
+ * 0.4.0's step running today's code for it: 0.4.0's end states, grants and retries stay, so the graph 0.4.0 published and
+ * the tasks it stored stay as they are. A task of 0.4.0 stores each field as today's does, null while it is empty, so its
+ * fields are read with today's task schema, and the fields today's step changes are stored back the same way.
+ */
+const withTodaysRun = (before: OriginalStep, today: TodaysStep): RunnableStep<Fields, string, Services> => ({
+  ...asStepOfToday(before),
+  run: function* (input) {
+    const fields = yield* Schema.decodeUnknownEffect(commentTask.fields)(input.fields);
+    const done = yield* today.run({ ...input, fields });
+    const maybeFields = yield* Option.match(done.maybeFields, {
+      onNone: () => Effect.succeed(Option.none()),
+      onSome: (changed) =>
+        pipe(
+          Schema.encodeUnknownEffect(commentTask.fields)({ ...fields, ...changed }),
+          Effect.flatMap(Schema.decodeUnknownEffect(StoredFields)),
+          Effect.map((stored) => Option.some(Object.fromEntries(Object.entries(stored).filter(([name]) => Record.has(changed, name))))),
+        ),
+    });
+    return { ...Workflow.outcome(done.endState), maybeFields, files: done.files, maybeNote: done.maybeNote };
+  },
+});
+
+/**
+ * The steps whose rules changed since 0.4.0, which run today's code: the approval rule, one acknowledgement per plan when
+ * approvals overlap, and a link with a host (comment-answering#7).
+ */
+const TODAYS: Readonly<Record<string, TodaysStep>> = { decide, acknowledge, checkWork };
+
 /** The steps of 0.4.0, by name, for a worker of today. */
-export const originalSteps = Record.map(original.runnableSteps, asStepOfToday);
+export const originalSteps = Record.map(original.runnableSteps, (step, name) =>
+  Option.match(Record.get(TODAYS, name), { onNone: () => asStepOfToday(step), onSome: (today) => withTodaysRun(step, today) }),
+);

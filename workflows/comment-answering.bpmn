@@ -4,7 +4,8 @@
      back on a line capped at two travels; Check style holds it to the style guide, sending it back on its own line
      capped at two travels; Post reply posts it once and takes 👀 off. A person's approval of a plan is
      acknowledged once per plan; Work carries the plan out; Check work verifies its report, sending it back on a line
-     capped at two travels; Report outcome edits the acknowledgement into "Done in" and a link, or why it stopped. jive:kind and jive:export bind each element to the
+     capped at two travels; Report outcome edits the acknowledgement into "Done in" and a link, or why it stopped, after
+     Check work gave up or Work failed as often as its retries allow. jive:kind and jive:export bind each element to the
      value src/index.ts exports. -->
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
                   xmlns:jive="https://jive.sh/schema/workflow/1"
@@ -131,6 +132,7 @@
     <bpmn:serviceTask id="reportOutcome" name="Report outcome" jive:kind="code" jive:export="reportOutcome">
       <bpmn:incoming>workOk</bpmn:incoming>
       <bpmn:incoming>workGivenUp</bpmn:incoming>
+      <bpmn:incoming>workFails</bpmn:incoming>
       <bpmn:outgoing>fromReportOutcome</bpmn:outgoing>
     </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="reportOutcomeEnds" name="done?" jive:ends="reportOutcome">
@@ -154,7 +156,6 @@
       <bpmn:incoming>checkStyleFails</bpmn:incoming>
       <bpmn:incoming>postReplyFails</bpmn:incoming>
       <bpmn:incoming>acknowledgeFails</bpmn:incoming>
-      <bpmn:incoming>workFails</bpmn:incoming>
       <bpmn:incoming>reportOutcomeFails</bpmn:incoming>
     </bpmn:endEvent>
 
@@ -191,7 +192,7 @@
     <bpmn:sequenceFlow id="toWork" sourceRef="workJoin" targetRef="work" />
     <bpmn:sequenceFlow id="fromWork" sourceRef="work" targetRef="workEnds" />
     <bpmn:sequenceFlow id="worked" name="worked" sourceRef="workEnds" targetRef="checkWork" jive:guard="Report ready" />
-    <bpmn:sequenceFlow id="workFails" name="failed" sourceRef="workEnds" targetRef="endFailed" jive:guard="Work failed" />
+    <bpmn:sequenceFlow id="workFails" name="failed" sourceRef="workEnds" targetRef="reportOutcome" jive:guard="Work failed" />
     <bpmn:sequenceFlow id="fromCheckWork" sourceRef="checkWork" targetRef="checkWorkEnds" />
     <bpmn:sequenceFlow id="workOk" name="ok" sourceRef="checkWorkEnds" targetRef="reportOutcome" jive:guard="Report verified" />
     <bpmn:sequenceFlow id="workAgain" name="again" sourceRef="checkWorkEnds" targetRef="workJoin" jive:limit="2" jive:giveUp="givenUp" jive:guard="Revise the report" />

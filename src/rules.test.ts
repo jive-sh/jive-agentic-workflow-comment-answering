@@ -1,20 +1,26 @@
 import { describe, expect, test } from "bun:test";
-import { Option } from "effect";
+import type { TaskNote, WorkflowComments } from "@jive-sh/workflow-platform";
+import { Array, Option } from "effect";
 import {
-  alreadyTakenUp,
   bulletProblems,
   bulletsOf,
+  type Decision,
   decide,
   draftProblems,
+  MOST_ERROR_CHARACTERS,
   outcomeText,
   partsOf,
+  readableError,
   replyText,
   saysYes,
   sentencesIn,
   STYLE_GUIDE,
   tagsAgent,
+  whyWorkStopped,
   workReportProblems,
 } from "./rules";
+
+type Comment = WorkflowComments.WorkflowComment;
 
 describe("tagsAgent", () => {
   test.each([
@@ -37,8 +43,23 @@ describe("saysYes", () => {
     { name: "yes", text: "yes", yes: true },
     { name: "Yes with a full stop", text: "Yes.", yes: true },
     { name: "the tag then yes", text: "@clanker yes", yes: true },
+    { name: "the tag in other capitals, then YES and marks", text: " @Clanker  YES!. ", yes: true },
     { name: "yes and more words", text: "yes but change step 2", yes: false },
     { name: "no", text: "no", yes: false },
+    { name: "not approved", text: "not approved", yes: false },
+    { name: "no, then yes", text: "no yes", yes: false },
+    { name: "a longer name that holds the tag, run into yes", text: "@clankeryes", yes: false },
+    { name: "a longer name that holds the tag", text: "@clankerbot yes", yes: false },
+    { name: "the tag inside another word", text: "y@clankeres", yes: false },
+    { name: "a name that ends with the tag", text: "@not-clanker yes", yes: false },
+    { name: "the tag after yes", text: "yes @clanker", yes: false },
+    { name: "the tag twice", text: "@clanker @clanker yes", yes: false },
+    { name: "a quoted yes", text: "> yes", yes: false },
+    { name: "a quoted plan, then yes", text: "> 🤖: **Plan**\n> 1. Cap it.\n\nyes", yes: false },
+    { name: "yes in inline code", text: "`yes`", yes: false },
+    { name: "yes in a code block", text: "```\nyes\n```", yes: false },
+    { name: "yes, quoted", text: '"yes"', yes: false },
+    { name: "a question", text: "yes?", yes: false },
   ])("$name", ({ text, yes }) => {
     expect(saysYes(text)).toBe(yes);
   });
@@ -78,21 +99,162 @@ describe("approved work", () => {
     maybeEditedAt: Option.none(),
   });
 
-  test.each([
-    { name: "no acknowledgement after the plan", after: [person("c3", "yes")], takenUp: false },
-    { name: "the acknowledgement as posted", after: [agentPost("c3", "🤖: Plan is approved, working on it...")], takenUp: true },
-    { name: "the acknowledgement edited into Done in", after: [agentPost("c3", "🤖: Done in https://x\n\nDid it.")], takenUp: true },
-    { name: "the acknowledgement edited into why it stopped", after: [agentPost("c3", "🤖: I couldn't carry out the plan: no link")], takenUp: true },
-    { name: "a person quoting the acknowledgement", after: [person("c3", "🤖: Plan is approved, working on it...")], takenUp: false },
-  ])("a plan with $name is taken up: $takenUp", ({ after, takenUp }) => {
-    expect(alreadyTakenUp({ plan: "c2", comments: [person("c1", "do it"), agentPost("c2", "🤖: **Plan**\n\n1."), ...after] })).toBe(takenUp);
+  const PLAN = "🤖: **Plan**\n\n1. Cap it.";
+  const NEWER_PLAN = "🤖: **Plan**\n\n1. Cap it at three.";
+  const ACK = "🤖: Plan is approved, working on it...";
+  const MEMBER = { kind: "person", account: "member" } as const;
+  const withReactions = (comment: Comment, reactions: Comment["reactions"]): Comment => ({ ...comment, reactions });
+  const thumbsUp = (by: WorkflowComments.CommentReaction["by"], emoji = "👍") => [{ emoji, by }];
+
+  /** A conversation, oldest first; the comment new or reacted to, by its id; and what Decide says of it. */
+  interface Case {
+    readonly name: string;
+    readonly event: "comment" | "reaction";
+    readonly comments: ReadonlyArray<Comment>;
+    readonly comment: string;
+    readonly decision: Decision;
+  }
+
+  /** The approval rule against its near misses. */
+  test.each<Case>([
+    {
+      name: "a person's yes right after the plan approves it",
+      event: "comment",
+      comments: [person("c1", "do it"), agentPost("c2", PLAN), person("c3", "yes")],
+      comment: "c3",
+      decision: { kind: "approves", plan: "c2" },
+    },
+    {
+      name: "a person's yes after the tag approves it",
+      event: "comment",
+      comments: [person("c1", "do it"), agentPost("c2", PLAN), person("c3", "@clanker Yes!")],
+      comment: "c3",
+      decision: { kind: "approves", plan: "c2" },
+    },
+    {
+      name: "a longer account name that holds the agent's approves nothing",
+      event: "comment",
+      comments: [person("c1", "do it"), agentPost("c2", PLAN), person("c3", "@clankeryes")],
+      comment: "c3",
+      decision: { kind: "forAgent" },
+    },
+    {
+      name: "a quoted yes approves nothing",
+      event: "comment",
+      comments: [person("c1", "do it"), agentPost("c2", PLAN), person("c3", "> yes")],
+      comment: "c3",
+      decision: { kind: "forAgent" },
+    },
+    {
+      name: "a yes in a code block approves nothing",
+      event: "comment",
+      comments: [person("c1", "do it"), agentPost("c2", PLAN), person("c3", "```\nyes\n```")],
+      comment: "c3",
+      decision: { kind: "forAgent" },
+    },
+    {
+      name: '"not approved" approves nothing',
+      event: "comment",
+      comments: [person("c1", "do it"), agentPost("c2", PLAN), person("c3", "not approved")],
+      comment: "c3",
+      decision: { kind: "forAgent" },
+    },
+    {
+      name: "a yes to an older plan, read after a newer one was posted, approves nothing",
+      event: "comment",
+      comments: [person("c1", "do it"), agentPost("c2", PLAN), person("c3", "yes"), agentPost("c4", NEWER_PLAN)],
+      comment: "c3",
+      decision: { kind: "forAgent" },
+    },
+    {
+      name: "a yes after the acknowledgement follows it, not the plan, and approves nothing",
+      event: "comment",
+      comments: [person("c1", "do it"), agentPost("c2", PLAN), person("c3", "yes"), agentPost("c4", ACK), person("c5", "yes")],
+      comment: "c5",
+      decision: { kind: "forAgent" },
+    },
+    {
+      name: "a yes after a person's look-alike of a plan approves nothing",
+      event: "comment",
+      comments: [person("c1", "do it"), agentPost("c2", PLAN), person("c3", PLAN), person("c4", "yes")],
+      comment: "c4",
+      decision: { kind: "forAgent" },
+    },
+    {
+      name: "an agent's yes approves nothing",
+      event: "comment",
+      comments: [person("c1", "do it"), agentPost("c2", PLAN), agentPost("c3", "yes")],
+      comment: "c3",
+      decision: { kind: "notForAgent", why: "it is an agent's post" },
+    },
+    {
+      name: "a person's 👍 in any skin tone on the plan approves it",
+      event: "reaction",
+      comments: [person("c1", "do it"), withReactions(agentPost("c2", PLAN), thumbsUp(MEMBER, "👍🏿"))],
+      comment: "c2",
+      decision: { kind: "approves", plan: "c2" },
+    },
+    {
+      name: "a person's 👍 on a plan already taken up approves it again, which Acknowledge ends alreadyApproved",
+      event: "reaction",
+      comments: [person("c1", "do it"), withReactions(agentPost("c2", PLAN), thumbsUp(MEMBER)), agentPost("c3", ACK)],
+      comment: "c2",
+      decision: { kind: "approves", plan: "c2" },
+    },
+    {
+      name: "a person's 👍 on an older plan approves nothing",
+      event: "reaction",
+      comments: [person("c1", "do it"), withReactions(agentPost("c2", PLAN), thumbsUp(MEMBER)), agentPost("c3", NEWER_PLAN)],
+      comment: "c2",
+      decision: { kind: "notForAgent", why: "the plan c2 is not the newest plan of its conversation" },
+    },
+    {
+      name: "a person's 👍 on the acknowledgement approves nothing",
+      event: "reaction",
+      comments: [person("c1", "do it"), agentPost("c2", PLAN), withReactions(agentPost("c3", ACK), thumbsUp(MEMBER))],
+      comment: "c3",
+      decision: { kind: "notForAgent", why: "the reaction is no person's 👍 on a plan" },
+    },
+    {
+      name: "a person's 👍 on another comment of the conversation approves nothing",
+      event: "reaction",
+      comments: [withReactions(person("c1", "do it"), thumbsUp(MEMBER)), agentPost("c2", PLAN)],
+      comment: "c1",
+      decision: { kind: "notForAgent", why: "the reaction is no person's 👍 on a plan" },
+    },
+    {
+      name: "an agent's 👍 on the plan approves nothing",
+      event: "reaction",
+      comments: [person("c1", "do it"), withReactions(agentPost("c2", PLAN), thumbsUp({ kind: "agent", agent: "clanker" }))],
+      comment: "c2",
+      decision: { kind: "notForAgent", why: "the reaction is no person's 👍 on a plan" },
+    },
+  ])("$name", ({ event, comments, comment: id, decision }) => {
+    const comment = Option.getOrThrow(Array.findFirst(comments, (one) => one.id === id));
+    expect(decide({ event, comment, comments })).toEqual(decision);
   });
 
   test("a plan or an approval that is not in the conversation it was read with counts for nothing", () => {
-    const comments = [person("c1", "do it"), agentPost("c2", "🤖: **Plan**\n\n1."), agentPost("c3", "🤖: Plan is approved, working on it...")];
-    expect(alreadyTakenUp({ plan: "c9", comments })).toBe(false);
-    expect(decide({ event: "comment", comment: person("c9", "yes"), comments: comments.slice(0, 2) })).toEqual({ kind: "forAgent" });
+    const comments = [person("c1", "do it"), agentPost("c2", PLAN)];
+    expect(decide({ event: "comment", comment: person("c9", "yes"), comments })).toEqual({ kind: "forAgent" });
+    const elsewhere = withReactions(agentPost("c9", PLAN), thumbsUp(MEMBER));
+    expect(decide({ event: "reaction", comment: elsewhere, comments })).toEqual({
+      kind: "notForAgent",
+      why: "the plan c9 is not the newest plan of its conversation",
+    });
   });
+
+  /** Links with no host, an account in them, or a space. */
+  const NOT_WEB_ADDRESSES = [
+    "https:///jive-sh/x/pull/3",
+    "https://",
+    "https://github",
+    "https://.com/x",
+    "https://github..com/x",
+    "https://user:secret@github.com/x",
+    "https://github.com/a b",
+  ];
+  const NOT_A_LINK = "the link is not one https address where a person sees the work";
 
   test.each([
     {
@@ -105,19 +267,96 @@ describe("approved work", () => {
       report: { summary: "Did it.", link: "https://a https://b" },
       problem: "the link is not one https address where a person sees the work",
     },
-    { name: "an empty summary", report: { summary: " ", link: "https://x" }, problem: "the summary is empty" },
+    ...NOT_WEB_ADDRESSES.map((link) => ({ name: `the link ${JSON.stringify(link)}`, report: { summary: "Did it.", link }, problem: NOT_A_LINK })),
+    { name: "an empty summary", report: { summary: " ", link: "https://github.com/x" }, problem: "the summary is empty" },
+    {
+      name: "a summary over the limit",
+      report: { summary: "x".repeat(7_481), link: "https://github.com/x" },
+      problem: "the summary has 7481 characters, more than the 7480 a report holds beside its link",
+    },
     {
       name: "a tag in the summary",
-      report: { summary: "ask @clanker", link: "https://x" },
+      report: { summary: "ask @clanker", link: "https://github.com/x" },
       problem: "the summary tags @clanker, which would hand the report back to the agent",
     },
   ])("$name is sent back", ({ report, problem }) => {
     expect(workReportProblems(report)).toEqual([problem]);
   });
 
+  test.each(["https://github.com/jive-sh/x/pull/3", " HTTPS://jive.sh/acme/workflows/x ", "https://10.0.0.1/report"])("the link %j passes", (link) => {
+    expect(workReportProblems({ summary: "Did it.", link })).toEqual([]);
+  });
+
   test("the acknowledgement ends as Done in and its link, or as why the plan stopped", () => {
     expect(outcomeText({ kind: "done", report: { summary: " Did it. ", link: " https://x " } })).toBe("🤖: Done in https://x\n\nDid it.");
     expect(outcomeText({ kind: "failed", why: "no link" })).toBe("🤖: I couldn't carry out the plan: no link");
+  });
+});
+
+describe("why the work stopped", () => {
+  test.each([
+    {
+      name: "a stack trace after the first line",
+      error: "AgentRunFailed: the agent run failed: overloaded\n    at run (/home/runner/work/agent.ts:12:7)",
+      readable: "AgentRunFailed: the agent run failed: overloaded",
+    },
+    { name: "a local path", error: "ENOENT: no such file, open '/Users/alex/work/plan.md'", readable: "ENOENT: no such file, open '[a local path]'" },
+    { name: "a Windows path", error: "cannot read C:\\work\\plan.md", readable: "cannot read [a local path]" },
+    { name: "a token given as a value", error: "refused token=sk-abc123 and password: hunter2", readable: "refused token=[hidden] and password: [hidden]" },
+    { name: "a bearer credential", error: "sent Authorization: Bearer abc.def.ghi", readable: "sent Authorization: [hidden] [hidden]" },
+    { name: "a long run that looks like a key", error: `key ${"a1B2".repeat(10)} rejected`, readable: "key [hidden] rejected" },
+    { name: "a tag of the agent", error: "ask @clanker or @Clanker again", readable: "ask clanker or Clanker again" },
+    { name: "a link, which stays", error: "https://api.example.com/v1/run answered 529", readable: "https://api.example.com/v1/run answered 529" },
+  ])("an error with $name is shown without it", ({ error, readable }) => {
+    expect(readableError(error)).toEqual(Option.some(readable));
+    expect(tagsAgent(readable)).toBe(false);
+  });
+
+  test("an error longer than the acknowledgement shows is cut, and one with nothing readable is none", () => {
+    const long = "x ".repeat(400).trim();
+    expect(readableError(long)).toEqual(Option.some(`${long.slice(0, MOST_ERROR_CHARACTERS - 1)}…`));
+    expect(readableError(" \n  \n")).toEqual(Option.none());
+  });
+
+  const TASK = { taskId: "task-1", tries: 3 };
+  const stepNote = (step: string, note: string): TaskNote => ({ workflow: "commentAnswering", step, note, at: 1 });
+  const platformNote = (note: string): TaskNote => ({ workflow: "commentAnswering", note, at: 1 });
+  const GAVE_UP = platformNote("work gave up after 3 failed runs in a row; the last: AgentRunFailed: overloaded\n    at run (/home/runner/a.ts:1:1)");
+  const NOT_A_LINK = "the link is not one https address where a person sees the work";
+  const SENT_BACK = stepNote("checkWork", NOT_A_LINK);
+  const ACKNOWLEDGED = stepNote("acknowledge", "acknowledged");
+  const OVERLOADED = "the work failed 3 times in a row; the last time: AgentRunFailed: overloaded";
+
+  test("after Work gave up it says how often the work failed and the readable part of the last error", () => {
+    expect(whyWorkStopped({ ...TASK, notes: [ACKNOWLEDGED, GAVE_UP], maybeWorkProblems: Option.none() })).toBe(OVERLOADED);
+  });
+
+  test("after Check work sent a report back and Work then gave up, it says Work's failure", () => {
+    expect(whyWorkStopped({ ...TASK, notes: [SENT_BACK, GAVE_UP], maybeWorkProblems: Option.some(NOT_A_LINK) })).toBe(OVERLOADED);
+  });
+
+  test("after Check work gave up it says Check work's reasons, as before", () => {
+    const notes = [GAVE_UP, SENT_BACK, platformNote("checkWork ended again after its limit")];
+    expect(whyWorkStopped({ ...TASK, notes, maybeWorkProblems: Option.some(NOT_A_LINK) })).toBe(NOT_A_LINK);
+  });
+
+  test("with no note that tells, it says Check work's reasons when the task has them", () => {
+    expect(whyWorkStopped({ ...TASK, notes: [ACKNOWLEDGED], maybeWorkProblems: Option.some(NOT_A_LINK) })).toBe(NOT_A_LINK);
+  });
+
+  test.each([
+    {
+      name: "no note that tells and no reasons",
+      notes: [ACKNOWLEDGED],
+      why: "the work failed 3 times in a row, and no reason was stored that I can show; task task-1 of Comment answering has the details",
+    },
+    {
+      name: "a give-up note with no readable error",
+      notes: [platformNote("work gave up after 2 failed runs in a row; the last: \n   ")],
+      why: "the work failed 2 times in a row, and no reason was stored that I can show; task task-1 of Comment answering has the details",
+    },
+  ])("with $name it invents no reason and names the task", ({ notes, why }) => {
+    expect(whyWorkStopped({ ...TASK, notes, maybeWorkProblems: Option.none() })).toBe(why);
   });
 });
 

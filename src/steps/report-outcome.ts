@@ -1,12 +1,13 @@
 import { FileStore, WorkflowComments, Workflow } from "@jive-sh/workflow-platform";
 import { Effect, Option, pipe } from "effect";
-import { outcomeText } from "../rules";
+import { outcomeText, whyWorkStopped } from "../rules";
 import { RETRIES, readTaskFile, step, WORK_FILE, workReportOf } from "./shared";
 
 /**
  * REPORT OUTCOME: the only writer of the acknowledgement after Acknowledge posts it. Work that Check work passed turns it
- * into "🤖: Done in <link>" and what was done; work it gave up on turns it into why the plan wasn't carried out, from
- * Check work's `workProblems`, so the conversation never says "working on it" for work that stopped.
+ * into "🤖: Done in <link>" and what was done. Work that stopped turns it into why (`whyWorkStopped`): Check work gave up
+ * on the report, or Work's runs failed as often as they may, so the conversation never says "working on it" for work
+ * that stopped. It edits the one acknowledgement, so a run tried again leaves the same post with the same words.
  */
 export const reportOutcome = step.code({
   ...Workflow.STEP_DEFAULTS,
@@ -28,7 +29,7 @@ export const reportOutcome = step.code({
       yield* comments.edit({ comment: acknowledgement, text: outcomeText({ kind: "done", report }) });
       return pipe(Workflow.outcome("done"), Workflow.withNote(`done in ${report.link}`));
     }
-    const why = Option.getOrElse(task.fields.workProblems, () => "the work report never passed its check");
+    const why = whyWorkStopped({ taskId: task.taskId, notes: task.notes, maybeWorkProblems: task.fields.workProblems, tries: RETRIES.limit });
     yield* comments.edit({ comment: acknowledgement, text: outcomeText({ kind: "failed", why }) });
     return pipe(Workflow.outcome("stopped"), Workflow.withNote(`stopped: ${why}`));
   },

@@ -4,9 +4,10 @@ import { decide as decideComment } from "../rules";
 import { RETRIES, step } from "./shared";
 
 /**
- * DECIDE: reads the comment and its conversation from its source and says what it asks: an answer from the agent, nothing
- * (an agent's own post, a reaction that approves nothing, or approval of a plan already taken up), or approval of a plan,
- * which it records in `plan`.
+ * DECIDE: reads the comment and its conversation from its source and says what it asks, by the approval rule of `decide`
+ * in `rules.ts`: an answer from the agent, nothing (an agent's own post, or a reaction that approves no plan), or approval
+ * of a plan, which it records in `plan`. A plan already taken up is approved again here, and Acknowledge ends the task
+ * `alreadyApproved`.
  */
 export const decide = step.code({
   ...Workflow.STEP_DEFAULTS,

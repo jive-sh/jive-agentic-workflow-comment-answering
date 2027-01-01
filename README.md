@@ -27,8 +27,10 @@ earlier version goes on where it is. Three things differ for who reads a definit
 ## Choosing a definition
 
 The existing organization installs the nine-step definition. A verified draft goes straight to posting.
-It uses the original 0.4.0 worker, prompts, grants, retry limits and package identity. It has no model groups
-or classifier calls. The current diagram supplies the display text and identifies comments and reactions as inputs.
+It uses the original 0.4.0 worker, prompts, grants, retry limits and package identity, except that Decide, Acknowledge
+and Check work run today's code on its tasks: the approval rule below, one acknowledgement per plan when approvals
+overlap, and a link with a host. Its graph and stored tasks are unchanged, so when Work fails three times its task still
+ends at `failed` and the acknowledgement keeps saying "working on it". It has no model groups or classifier calls. The current diagram supplies the display text and identifies comments and reactions as inputs.
 
 ```ts
 import { withoutStyleJudge } from "jive-agentic-workflow-comment-answering"
@@ -130,13 +132,13 @@ sequenceDiagram
 | Check reply | code | The verifier: one JSON answer or plan, not empty, at most 7,980 characters, not starting with 🤖 or the plan heading, never tagging `@clanker`. Sends the draft back with why on `again`, a line the diagram caps at 2 travels (`jive:limit`), so the third failed draft ends `givenUp` | `ok`, `again`, `givenUp` (end `unanswered`) |
 | Check style | decision | Checks sentence counts in code and asks Jev whether each part is needed, reads plainly and links what it names, and whether the whole reply could be shorter (`src/style-questions.ts`). Returns a reason per failure. The third failed draft ends `givenUp`. | `ok`, `again`, `givenUp` (end `unanswered`) |
 | Post reply | code | Posts `🤖: <answer>` or `🤖: **Plan**` and the plan once, under the key `reply:<comment>`, then takes 👀 off | `answered`, `planned` |
-| Acknowledge | code | Posts "🤖: Plan is approved, working on it..." once per plan, under the key `ack:<plan>`. When it is already there and another task of this workflow recorded it, that task took the plan up | `acknowledged`, `alreadyApproved` |
-| Work | agent | Carries out exactly the approved plan in its working folder and reports what it did and a link where a person sees it, into `work.json` | `worked` |
-| Check work | code | The verifier of the report: one JSON object, a summary that isn't empty or too long and doesn't tag `@clanker`, and one https link. Sends it back with why on `again`, capped at 2 travels, so the third failed report ends `givenUp` | `ok`, `again`, `givenUp` |
-| Report outcome | code | Edits the acknowledgement into "🤖: Done in <link>" and what was done, or, after `givenUp`, into "🤖: I couldn't carry out the plan:" and why | `done`, `stopped` (end `workStopped`) |
+| Acknowledge | code | Posts "🤖: Plan is approved, working on it..." once per plan, under the key `ack:<plan>`; the task whose post made it takes the plan up. When it is already there and another task of this workflow recorded it, that task took the plan up. When another approval of the plan is still in or in front of Acknowledge, the run fails and is tried again a minute later, once that task has recorded what it did. With neither, the post is this task's own, from a run whose report was lost. In the rare case that such a run overlaps another approval of the same plan, both can use up their tries and end `failed`, leaving "working on it": refusing is safer than doing the work twice | `acknowledged`, `alreadyApproved` |
+| Work | agent | Carries out exactly the approved plan in its working folder and reports what it did and a link where a person sees it, into `work.json`. When its runs fail three times, the task goes on to Report outcome | `worked`, `failed` (to Report outcome) |
+| Check work | code | The verifier of the report: one JSON object, a summary that isn't empty or too long and doesn't tag `@clanker`, and one https link with a host of at least two names (such as `github.com`) and no account in it. Sends it back with why on `again`, capped at 2 travels, so the third failed report ends `givenUp` | `ok`, `again`, `givenUp` |
+| Report outcome | code | Edits the acknowledgement into "🤖: Done in <link>" and what was done, or into "🤖: I couldn't carry out the plan:" and why: after Check work's `givenUp`, its reasons; after Work failed three times, "the work failed 3 times in a row; the last time:" and the first line of the last error, with local paths, secrets and the tag taken out, cut to 300 characters. With no such error stored, it says the work failed and names the task, and gives no reason. Run again, it edits the same post with the same words | `done`, `stopped` (end `workStopped`) |
 
 All steps except Check reply and Check work allow three attempts a minute apart when a run fails, then end at
-`failed`. The revision loops have separate limits. The BPMN start event names the input queue. Each outcome's
+`failed`, except Work, whose third failed run goes on to Report outcome. The revision loops have separate limits. The BPMN start event names the input queue. Each outcome's
 `name` is its stable ID and its `jive:guard` names the outgoing queue, including when two outcomes converge.
 
 ## The rules for replies, from skill-sync's comment watch
@@ -145,10 +147,14 @@ All steps except Check reply and Check work allow three attempts a minute apart 
   that is exactly "...".
 - Every person's comment on a workflow's diagram is for the agent, tagged or not, as in a Google Doc. `@clanker` in any
   capitals tags it, but not inside a longer name, a quoted line or code.
-- A change waits for approval: the agent replies with its plan, starting `🤖: **Plan**`, and stops. A person approves it
-  with a reply of "yes" (or "@clanker yes") or a 👍 on the plan. The approval is recorded in the conversation itself:
-  the agent posts "🤖: Plan is approved, working on it..." once per plan, and edits it into "🤖: Done in" and a link
-  when the work is done. Any approval after that post is the same approval, so a 👍 given again changes nothing.
+- A change waits for approval: the agent replies with its plan, starting `🤖: **Plan**`, and stops. A comment or
+  reaction approves a plan only when the plan is the agent's and no newer plan of the agent's follows it in the
+  conversation, and either a person has a 👍 (any skin tone) on that plan itself, or a person's reply, whose newest
+  earlier agent post is that plan, is exactly "yes" in any capitals, optionally after `@clanker` and a space and
+  before `.` or `!`. A longer name such as `@clankeryes`, a quote, code, "not approved" or any other word approves
+  nothing. The approval is recorded in the conversation itself: the agent posts "🤖: Plan is approved, working on
+  it..." once per plan, and edits it into "🤖: Done in" and a link when the work is done. Any approval of a plan
+  already taken up, a 👍 given again or the same approval delivered twice, ends `alreadyApproved` and changes nothing.
 - 👀 shows as soon as the agent takes a comment, and goes once its reply is posted. One that never goes says no answer came.
 - Each reply is posted once: the server keeps one reply per conversation and key, so a run tried again posts nothing more.
 
@@ -184,7 +190,9 @@ All steps except Check reply and Check work allow three attempts a minute apart 
 `scripts/prepare-legacy.ts` copies the pinned 0.4.0 source and redirects only its platform imports to
 `workflow-platform-v1` (1.18.1). This keeps the original definition on its compatible platform, whichever version the
 organization has. `src/original-steps.ts` hands those steps to a worker of today: the same code, end states, grants and
-retries, with the services the worker gives under the names 0.4.0 calls them by. A worker refuses them without it. A task
+retries, with the services the worker gives under the names 0.4.0 calls them by. A worker refuses them without it.
+Decide, Acknowledge and Check work keep 0.4.0's end states, grants and retries but run today's code on 0.4.0's tasks,
+whose fields both versions store alike, null while empty. A task
 that Acknowledge finds in a manual-entry queue, where a task moved to a step by hand waits (platform 7.3.0), reaches it
 as on the line `manual:<step>`, since version 1 has no such place.
 `src/without-style-judge.test.ts` runs all nine under that worker.
