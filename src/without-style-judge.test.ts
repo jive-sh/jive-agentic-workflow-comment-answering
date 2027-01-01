@@ -31,6 +31,7 @@ class Organization implements IWorkflowPlatformClient {
     private readonly taken: TakenStep,
     private readonly comments: FakeComments,
     private readonly others: ReadonlyArray<string>,
+    private readonly othersAt: Tasks.TaskPlace,
   ) {}
   *budgets() {
     return Option.none();
@@ -40,14 +41,17 @@ class Organization implements IWorkflowPlatformClient {
   }
   *complete(input: CompleteInput) {
     this.completed.push(input);
+    return Option.none();
   }
   *fail(input: { readonly error: string }) {
     this.failures.push(input.error);
   }
-  *heartbeat() {}
+  *heartbeat() {
+    return Option.none();
+  }
   *findTasks(input: FindInput) {
     this.asked.push(input);
-    return this.others.map((taskId): Tasks.FoundTask => ({ taskId, workflow: "commentAnswering", fields: {}, files: [], notes: [], at: { step: "work" } }));
+    return this.others.map((taskId): Tasks.FoundTask => ({ taskId, workflow: "commentAnswering", fields: {}, files: [], notes: [], at: this.othersAt }));
   }
   heartbeatTarget() {
     return Option.none();
@@ -83,6 +87,8 @@ interface Turn {
   readonly agent: ScriptedAgent;
   readonly files: MemoryFiles;
   readonly others: ReadonlyArray<string>;
+  /** Where each of `others` is. */
+  readonly othersAt: Tasks.TaskPlace;
   /** The steps the worker finds in the package. */
   readonly runnableSteps: Readonly<Record<string, object>>;
 }
@@ -92,11 +98,12 @@ const turnDefaults = () => ({
   agent: new ScriptedAgent([]),
   files: new MemoryFiles(),
   others: [],
+  othersAt: { step: "work" },
   runnableSteps: installed.runnableSteps,
 });
 
 /** Has a worker take one task at one step, and answers with the server it reported to. */
-const work = async ({ step, task, comments, agent, files, others, runnableSteps }: Turn) => {
+const work = async ({ step, task, comments, agent, files, others, othersAt, runnableSteps }: Turn) => {
   const taken: TakenStep = {
     run: "run1",
     workflow: installed.name,
@@ -108,7 +115,7 @@ const work = async ({ step, task, comments, agent, files, others, runnableSteps 
     maybeAffinityBranch: Option.none(),
     maybeResources: Option.none(),
   };
-  const organization = new Organization(taken, comments, others);
+  const organization = new Organization(taken, comments, others, othersAt);
   // As a machine finds it in the package's module, whose types nobody has seen.
   const workflow = Option.getOrThrow(findWorkflow({ exports: { installed: { ...installed, runnableSteps } }, workflow: installed.name }));
   await Effect.runPromise(
@@ -199,10 +206,12 @@ describe("what a step of 0.4.0 may do", () => {
   const approved = { fields: { ...NEW, comment: "c2", event: "reaction", plan: "c2" }, files: [], notes: [] };
 
   test.each([
-    { name: "another task took up isn't worked on again", others: ["task1", "task2"], end: "alreadyApproved" },
-    { name: "this task took up itself goes on", others: ["task1"], end: "acknowledged" },
-  ])("a plan that $name", async ({ others, end }) => {
-    const organization = await work({ ...turnDefaults(), step: "acknowledge", task: approved, comments: acknowledged(), others });
+    { name: "another task took up isn't worked on again", others: ["task1", "task2"], othersAt: { step: "work" }, end: "alreadyApproved" },
+    // An owner's move by hand puts a task in its step's manual-entry queue (platform 7.3.0), which 0.4.0 has no place for.
+    { name: "a task moved to Work by hand took up isn't worked on again", others: ["task1", "task2"], othersAt: { manual: "work" }, end: "alreadyApproved" },
+    { name: "this task took up itself goes on", others: ["task1"], othersAt: { step: "work" }, end: "acknowledged" },
+  ])("a plan that $name", async ({ others, othersAt, end }) => {
+    const organization = await work({ ...turnDefaults(), step: "acknowledge", task: approved, comments: acknowledged(), others, othersAt });
     expect(organization.failures).toEqual([]);
     expect(organization.completed.map(({ endState }) => endState)).toEqual([end]);
     // Asked as this run, which the server checks against the tasks the step may read.

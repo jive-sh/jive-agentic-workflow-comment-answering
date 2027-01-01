@@ -11,6 +11,8 @@ The organization lists the workflow's name from `jive-agentic-workflow-comment-a
 imports nothing, in its `installed.ts`, which its `convex.config.ts` installs the workflow's component by. It imports the
 definition from `jive-agentic-workflow-comment-answering/workflows` in its `installedWorkflows.ts`.
 
+It runs on `@jive-sh/workflow-platform` 7.3.0 and later, and 8 (`^7.3.0 || ^8.0.0`); CI tests it on 7.3.0 and 8.6.0.
+
 ## Upgrading to 0.9.0
 
 It needs `@jive-sh/workflow-platform` 5. Both definitions keep their graph and their version, and a task stored by an
@@ -181,8 +183,10 @@ All steps except Check reply and Check work allow three attempts a minute apart 
 `bun run compile` checks the diagram against the code and writes `src/generated/`. Before compilation,
 `scripts/prepare-legacy.ts` copies the pinned 0.4.0 source and redirects only its platform imports to
 `workflow-platform-v1` (1.18.1). This keeps the original definition on its compatible platform, whichever version the
-organization has. `src/original-steps.ts` hands those steps to a worker of version 5: the same code, end states, grants and
-retries, with the services the worker gives under the names 0.4.0 calls them by. A worker refuses them without it.
+organization has. `src/original-steps.ts` hands those steps to a worker of today: the same code, end states, grants and
+retries, with the services the worker gives under the names 0.4.0 calls them by. A worker refuses them without it. A task
+that Acknowledge finds in a manual-entry queue, where a task moved to a step by hand waits (platform 7.3.0), reaches it
+as on the line `manual:<step>`, since version 1 has no such place.
 `src/without-style-judge.test.ts` runs all nine under that worker.
 
 CI runs `bun run jive:cicd:build` before `bun run jive:cicd:audit`, which needs the built package. The audit

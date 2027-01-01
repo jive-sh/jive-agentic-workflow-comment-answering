@@ -153,18 +153,21 @@ const ClassifyArguments = Schema.Struct({
 /**
  * The organization's classifier as a step's `Resources` reaches it: each `classifiers.classify` call answers every
  * question with its first (passing) option, except those the call's entry in `failing` names, by key, with the option
- * chosen. A call to any other resource or function is refused, as the worker refuses one the step's access doesn't list.
- * It records each call's arguments.
+ * chosen. A call to any other resource or function is refused (`ResourceCallRefused`), as the worker refuses one outside
+ * what the run may reach (platform 6.11.0); arguments the classifier can't read get no answer (`ResourceCallFailed`). It
+ * records each call's arguments.
  */
 export class ScriptedJev implements Resources.IResources {
   readonly asked: Array<typeof ClassifyArguments.Type> = [];
   constructor(private readonly failing: ReadonlyArray<Readonly<Record<string, string>>> = []) {}
   *call(input: Parameters<Resources.IResources["call"]>[0]) {
-    const refusal = (cause: unknown) => new Resources.ResourceCallFailed({ resource: input.resource, call: `${input.module}.${input.function}`, cause });
-    if (input.resource !== STYLE_JUDGE || input.module !== "classifiers" || input.function !== "classify") {
-      return yield* Effect.fail(refusal("not the style judge's classify"));
+    const call = `${input.module}.${input.function}`;
+    if (input.resource !== STYLE_JUDGE || call !== "classifiers.classify") {
+      const refusal = { tag: "OutsideStepAccess", message: "not the style judge's classify" };
+      return yield* Effect.fail(new Resources.ResourceCallRefused({ resource: input.resource, call, refusal }));
     }
-    const { args } = yield* pipe(Schema.decodeUnknownEffect(Schema.Struct({ args: ClassifyArguments }))(input), Effect.mapError(refusal));
+    const failed = (cause: unknown) => new Resources.ResourceCallFailed({ resource: input.resource, call, cause });
+    const { args } = yield* pipe(Schema.decodeUnknownEffect(Schema.Struct({ args: ClassifyArguments }))(input), Effect.mapError(failed));
     this.asked.push(args);
     const failing = Option.getOrElse(scripted({ script: this.failing, call: this.asked.length }), (): Readonly<Record<string, string>> => ({}));
     const answers = Record.map(args.questions, ({ criteria }, key) => {
