@@ -1,5 +1,6 @@
 /**
- * The definition an organization installs, whose steps are the code of 0.4.0, under the worker that runs them: each step as
+ * The definition an organization installs, whose steps are the code of 0.4.0 but for Decide, Acknowledge and Check work,
+ * which run today's, under the worker that runs them: each step as
  * the platform's own `workOnce` takes it, with what the organization's server is asked and told.
  */
 import { describe, expect, test } from "bun:test";
@@ -214,10 +215,48 @@ describe("what a step of 0.4.0 may do", () => {
     const organization = await work({ ...turnDefaults(), step: "acknowledge", task: approved, comments: acknowledged(), others, othersAt });
     expect(organization.failures).toEqual([]);
     expect(organization.completed.map(({ endState }) => endState)).toEqual([end]);
-    // Asked as this run, which the server checks against the tasks the step may read.
+    // Asked as this run, which the server checks against the tasks the step may read: who may still be taking the plan
+    // up, then who took it.
+    const asked = { workflow: "commentAnswering", run: "run1", in: "commentAnswering", limit: 10 };
     expect(organization.asked).toEqual([
-      { workflow: "commentAnswering", run: "run1", in: "commentAnswering", limit: 10, where: { plan: "c2", acknowledgement: "c3" } },
+      { ...asked, where: { plan: "c2" }, at: { step: "acknowledge" } },
+      { ...asked, where: { plan: "c2" }, at: { inFrontOf: "acknowledge" } },
+      { ...asked, where: { plan: "c2", acknowledgement: "c3" } },
     ]);
+  });
+
+  test.each([
+    { text: "yes", end: "approves", maybePlan: Option.some("c2") },
+    { text: "@clankeryes", end: "forAgent", maybePlan: Option.none() },
+    { text: "not approved", end: "forAgent", maybePlan: Option.none() },
+  ])("Decide takes today's approval rule: a reply of $text to a plan ends $end", async ({ text, end, maybePlan }) => {
+    const comments = new FakeComments();
+    const conversation = comments.add({ author: PERSON, text: "Change the limit." });
+    comments.addTo({ author: { kind: "agent", agent: "clanker", workflow: "commentAnswering", run: "r" }, text: "🤖: **Plan**\n\nChange it.", conversation });
+    const reply = comments.addTo({ author: PERSON, text, conversation });
+    const organization = await work({ ...turnDefaults(), step: "decide", task: { fields: { ...NEW, comment: reply }, files: [], notes: [] }, comments });
+    expect(organization.failures).toEqual([]);
+    expect(organization.completed).toMatchObject([{ endState: end }]);
+    // What 0.4.0 stores: the plan as its id, only when Decide found one.
+    const done = Option.getOrThrow(Option.fromUndefinedOr(organization.completed[0]));
+    const maybeStored = pipe(
+      Option.fromUndefinedOr(done.fields),
+      Option.flatMap((fields) => Record.get(fields, "plan")),
+    );
+    expect(maybeStored).toEqual(maybePlan);
+  });
+
+  test("Check work takes today's link rule: a link with no host is sent back, stored as 0.4.0 stores it", async () => {
+    const files = new MemoryFiles();
+    const report = JSON.stringify({ summary: "Changed the limit.", link: "https:///jive-sh/x/pull/3" });
+    const written = await Effect.runPromise(Effect.gen(() => files.write({ name: "work.json", bytes: new TextEncoder().encode(report) })));
+    const task = { fields: { ...approved.fields, acknowledgement: "c3" }, files: [written], notes: [] };
+    const organization = await work({ ...turnDefaults(), step: "checkWork", task, comments: acknowledged(), files });
+    const why = "the link is not one https address where a person sees the work";
+    expect(organization.failures).toEqual([]);
+    expect(organization.completed).toMatchObject([{ endState: "again", note: why }]);
+    const done = Option.getOrThrow(Option.fromUndefinedOr(organization.completed[0]));
+    expect(Option.getOrThrow(Option.fromUndefinedOr(done.fields))).toMatchObject({ workResult: "failed", workProblems: why });
   });
 
   test.each([

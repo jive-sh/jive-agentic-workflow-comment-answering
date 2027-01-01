@@ -9,6 +9,7 @@ import {
   problemsOf,
   Resources,
   selectModel,
+  type Tasks,
   WorkflowComments,
 } from "@jive-sh/workflow-platform";
 import { Array, Effect, Option, pipe, Record, Struct } from "effect";
@@ -149,9 +150,9 @@ test("each agent uses the first eligible connector, including two connectors off
   }
 });
 
-test("the unbound workflow runs 0.4.0 unchanged with the shared diagram labels", async () => {
+test("the unbound workflow runs 0.4.0's graph unchanged with the shared diagram labels", async () => {
   const workflow = withoutStyleJudge(commentAnswering.graph);
-  // The same code, grants and retries, under a worker of today.
+  // The same end states, grants and retries, under a worker of today; Decide, Acknowledge and Check work run today's code.
   expect(Object.keys(workflow.runnableSteps)).toEqual(Object.keys(original.runnableSteps));
   for (const [id, step] of Object.entries(original.runnableSteps)) {
     const { kind, endStates, access, maybeRetries } = Option.getOrThrow(Record.get(workflow.runnableSteps, id));
@@ -332,16 +333,86 @@ describe("an approved plan", () => {
     expect(done.end).toBe("done");
   });
 
-  test("a second approval of a plan already taken up is not for the agent", async () => {
+  /** The task that took `plan` up, as `Tasks.find` reads it once it is done. */
+  const takenUpBy = (fields: Readonly<Record<string, unknown>>) => ({
+    taskId: "task-first",
+    workflow: "commentAnswering",
+    fields,
+    files: [],
+    notes: [],
+    at: { end: "done" },
+  });
+
+  test.each([
+    { name: "a 👍 given after it", isThumbsUp: true },
+    { name: "the same yes delivered again", isThumbsUp: false },
+  ])("$name ends alreadyApproved once the plan was taken up, posting and running nothing more", async ({ isThumbsUp }) => {
+    const at = withPlan();
+    const yes = at.comments.addTo({ author: PERSON, text: "yes", conversation: at.root });
+    const first = await runTask({ ...DEFAULTS, comments: at.comments, agent: new ScriptedAgent([DONE]), fields: commented(yes) });
+    expect(first.end).toBe("done");
+    if (isThumbsUp) at.comments.personReacts({ comment: at.plan, emoji: "👍" });
+    const fields = isThumbsUp ? reacted(at.plan) : commented(yes);
+    const agent = new ScriptedAgent([DONE]);
+    const second = await runTask({ ...DEFAULTS, comments: at.comments, agent, fields, otherTasks: () => [takenUpBy(first.fields)] });
+    expect(second.trace).toEqual(["decide", "acknowledge"]);
+    expect(second.end).toBe("alreadyApproved");
+    expect(second.notes.map(({ note }) => note)).toEqual([`approves the plan ${at.plan}`, `the plan ${at.plan} was taken up by task task-first`]);
+    expect(agent.asked).toHaveLength(0);
+    expect(at.comments.writes).toEqual(["reply c4", "edit c4"]);
+  });
+
+  /** The line into Acknowledge, where an approval waits to be taken, or to be tried again after a failed run. */
+  const intoAcknowledge = found(commentAnswering.graph.lines, (line) => "step" in line.to && line.to.step === "acknowledge").id;
+
+  test.each([
+    { name: "in Acknowledge", at: { step: "acknowledge" } },
+    { name: "waiting in front of Acknowledge", at: { line: intoAcknowledge } },
+  ])("two approvals at once: while the other is $name, this one runs nothing, tries again and ends alreadyApproved", async ({ at }) => {
     const { comments, root, plan } = withPlan();
     const yes = comments.addTo({ author: PERSON, text: "yes", conversation: root });
-    await runTask({ ...DEFAULTS, comments, agent: new ScriptedAgent([DONE]), fields: commented(yes) });
     comments.personReacts({ comment: plan, emoji: "👍" });
+    // The 👍's task posts the acknowledgement between this task's Decide and its Acknowledge, and hasn't recorded it yet.
+    const other = { taskId: "task-other", workflow: "commentAnswering", fields: { plan }, files: [], notes: [], at };
+    const others: Array<Tasks.FoundTask> = [];
     const agent = new ScriptedAgent([DONE]);
-    const again = await runTask({ ...DEFAULTS, comments, agent, fields: reacted(plan) });
-    expect(again.end).toBe("ignored");
+    const racing = runTask({
+      ...DEFAULTS,
+      comments,
+      agent,
+      fields: commented(yes),
+      beforeStep: (step) => {
+        if (step !== "acknowledge") return;
+        const post = { conversation: root, agent: "clanker", text: "🤖: Plan is approved, working on it...", key: `ack:${plan}` };
+        Effect.runSync(Effect.gen(() => comments.reply(post)));
+        others.push(other);
+      },
+      otherTasks: () => others,
+    });
+    await expect(racing).rejects.toBe(`task task-other, another approval of the plan ${plan}, may have acknowledged it first; trying again`);
+    // Tried again once the other task recorded its acknowledgement and went on to Work.
+    others.splice(0, others.length, { ...takenUpBy({ plan, acknowledgement: "c4" }), taskId: "task-other", at: { step: "work" } });
+    const retried = await runTask({ ...DEFAULTS, comments, agent, fields: commented(yes), otherTasks: () => others });
+    expect(retried.end).toBe("alreadyApproved");
     expect(agent.asked).toHaveLength(0);
-    expect(comments.writes.filter((write) => write.startsWith("reply"))).toHaveLength(1);
+    expect(comments.writes).toEqual(["reply c4"]);
+  });
+
+  test("an approval of another plan, or one that already ended, holds no acknowledgement up", async () => {
+    const { comments, root, plan } = withPlan();
+    const yes = comments.addTo({ author: PERSON, text: "yes", conversation: root });
+    const ended = { taskId: "task-ended", workflow: "commentAnswering", fields: { plan }, files: [], notes: [], at: { end: "alreadyApproved" } };
+    const elsewhere = { ...ended, taskId: "task-elsewhere", fields: { plan: "c9" }, at: { step: "acknowledge" } };
+    const done = await runTask({
+      ...DEFAULTS,
+      comments,
+      agent: new ScriptedAgent([DONE]),
+      fields: commented(yes),
+      maybeRunTwice: Option.some("acknowledge"),
+      otherTasks: () => [ended, elsewhere],
+    });
+    expect(done.end).toBe("done");
+    expect(comments.writes).toEqual(["reply c4", "edit c4"]);
   });
 
   test("an approval that meets another task's acknowledgement in Acknowledge ends there, posting nothing more", async () => {
@@ -401,6 +472,40 @@ describe("an approved plan", () => {
     expect(comments.writes).toEqual(["reply c4", "edit c4"]);
   });
 
+  /** What a provider answers when a run fails: a key, a tag, a local path, and a stack trace after the first line. */
+  const FAILURE = "refused token=sk-abc123 for @clanker at /home/runner/work/agent.ts:12\n    at run (/home/runner/work/agent.ts:12:7)";
+  const SAID = "the agent run failed: refused token=[hidden] for clanker at [a local path]";
+
+  test.each([
+    { name: "once", maybeRunTwice: Option.none() },
+    { name: "twice, as a run whose report was lost is run again", maybeRunTwice: Option.some("reportOutcome") },
+  ])("when Work fails three times, Report outcome, run $name, says why in the one acknowledgement and the task ends workStopped", async ({ maybeRunTwice }) => {
+    const { comments, root } = withPlan();
+    const yes = comments.addTo({ author: PERSON, text: "yes", conversation: root });
+    const agent = new ScriptedAgent([], Option.some(FAILURE));
+    const done = await runTask({ ...DEFAULTS, comments, agent, fields: commented(yes), retried: ["work"], maybeRunTwice });
+    expect(done.trace).toEqual(["decide", "acknowledge", "work", "work", "work", "reportOutcome"]);
+    expect(done.end).toBe("workStopped");
+    const text = comments.find("c4").text;
+    expect(text).toStartWith("🤖: I couldn't carry out the plan: the work failed 3 times in a row; the last time: ");
+    expect(text).toEndWith(SAID);
+    for (const hidden of ["sk-abc123", "/home/runner", "\n", "@clanker"]) expect(text).not.toContain(hidden);
+    // The same post, edited once per run of Report outcome, with the same words each time.
+    const edits = Option.isSome(maybeRunTwice) ? ["edit c4", "edit c4"] : ["edit c4"];
+    expect(comments.writes).toEqual(["reply c4", ...edits]);
+    expect(comments.comments.filter((comment) => comment.author.kind === "agent")).toHaveLength(2);
+  });
+
+  test("when Check work sends a report back and Work then fails three times, the acknowledgement says Work's failure", async () => {
+    const { comments, root } = withPlan();
+    const yes = comments.addTo({ author: PERSON, text: "yes", conversation: root });
+    const agent = new ScriptedAgent([reportJson("Did it.", "not a link")], Option.some(FAILURE));
+    const done = await runTask({ ...DEFAULTS, comments, agent, fields: commented(yes), retried: ["work"] });
+    expect(done.trace).toEqual(["decide", "acknowledge", "work", "checkWork", "work", "work", "work", "reportOutcome"]);
+    expect(done.end).toBe("workStopped");
+    expect(comments.find("c4").text).toEndWith(SAID);
+  });
+
   test("a report that fails Check work three times stops the work, and the acknowledgement says why", async () => {
     const { comments, root } = withPlan();
     const yes = comments.addTo({ author: PERSON, text: "yes", conversation: root });
@@ -412,6 +517,29 @@ describe("an approved plan", () => {
     expect(comments.find("c4").text).toBe("🤖: I couldn't carry out the plan: the link is not one https address where a person sees the work");
   });
 
+  test("a 👍 on a plan a newer plan replaced approves nothing", async () => {
+    const { comments, root, plan } = withPlan();
+    comments.addTo({ author: CLANKER, text: "🤖: **Plan**\n\n1. Cap it at three.", conversation: root });
+    comments.personReacts({ comment: plan, emoji: "👍" });
+    const agent = new ScriptedAgent([DONE]);
+    const done = await runTask({ ...DEFAULTS, comments, agent, fields: reacted(plan) });
+    expect(done.trace).toEqual(["decide"]);
+    expect(done.end).toBe("ignored");
+    expect(agent.asked).toHaveLength(0);
+    expect(comments.writes).toEqual([]);
+  });
+
+  test("a report whose link has no host is sent back, and after three the acknowledgement says why the work stopped", async () => {
+    const { comments, root } = withPlan();
+    const yes = comments.addTo({ author: PERSON, text: "yes", conversation: root });
+    const agent = new ScriptedAgent([reportJson("Capped Judge at two rounds.", "https:///jive-sh/x/pull/3")]);
+    const done = await runTask({ ...DEFAULTS, comments, agent, fields: commented(yes) });
+    expect(done.trace).toEqual(["decide", "acknowledge", "work", "checkWork", "work", "checkWork", "work", "checkWork", "reportOutcome"]);
+    expect(done.end).toBe("workStopped");
+    expect(comments.writes).toEqual(["reply c4", "edit c4"]);
+    expect(comments.find("c4").text).toBe("🤖: I couldn't carry out the plan: the link is not one https address where a person sees the work");
+  });
+
   test('a "yes" with no plan before it is a comment for the agent', async () => {
     const comments = new FakeComments();
     const yes = comments.add({ author: PERSON, text: "yes" });
@@ -419,7 +547,8 @@ describe("an approved plan", () => {
     expect(done.end).toBe("answered");
   });
 
-  test.each(["no", "yes, but cap it at three", "Why two?", "@clanker looks good", "> yes"])("a reply of %j to a plan approves nothing", async (text) => {
+  const NOT_APPROVALS = ["no", "yes, but cap it at three", "Why two?", "@clanker looks good", "> yes", "@clankeryes", "not approved", "```\nyes\n```"];
+  test.each(NOT_APPROVALS)("a reply of %j to a plan approves nothing", async (text) => {
     const { comments, root } = withPlan();
     const reply = comments.addTo({ author: PERSON, text, conversation: root });
     const agent = new ScriptedAgent([planJson("1. Cap it at three.")]);

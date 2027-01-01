@@ -15,7 +15,7 @@ import {
   WorkflowComments,
   type WorkflowGraph,
 } from "@jive-sh/workflow-platform";
-import { Array, Effect, Layer, Option, pipe, Record, Schema, Struct } from "effect";
+import { Array, Cause, Effect, Exit, Layer, Option, pipe, Record, Schema, Struct } from "effect";
 import { STYLE_JUDGE } from "../steps/shared";
 
 type Comment = WorkflowComments.WorkflowComment;
@@ -120,16 +120,23 @@ export class FakeComments implements WorkflowComments.IWorkflowComments {
 /** What a scripted fake gives its `call`th call, counted from 1: the next entry of its script, or the last one from then on. */
 const scripted = <A>({ script, call }: { readonly script: ReadonlyArray<A>; readonly call: number }) => Array.get(script, Math.min(call, script.length) - 1);
 
-/** An agent that answers each call with the next of `outputs`, recording what it was asked. One with no outputs answers nothing. */
+/**
+ * An agent that answers each call with the next of `outputs`, recording what it was asked. One with no outputs answers
+ * nothing. With `maybeFailure`, every call after `outputs` fails with it as the cause, as a provider that stopped answering.
+ */
 export class ScriptedAgent implements AgentRunner.IAgentRunner {
   readonly maybeForResource = Option.none();
   readonly asked: Array<AgentRunner.AgentRunInput> = [];
-  constructor(private readonly outputs: ReadonlyArray<string>) {}
+  constructor(
+    private readonly outputs: ReadonlyArray<string>,
+    private readonly maybeFailure: Option.Option<string> = Option.none(),
+  ) {}
   *run(input: AgentRunner.AgentRunInput) {
     this.asked.push(input);
+    const isScripted = Option.isNone(this.maybeFailure) || this.asked.length <= this.outputs.length;
     const output = yield* Effect.fromOption(
-      scripted({ script: this.outputs, call: this.asked.length }),
-      () => new AgentRunner.AgentRunFailed({ cause: "no output is scripted" }),
+      Option.filter(scripted({ script: this.outputs, call: this.asked.length }), () => isScripted),
+      () => new AgentRunner.AgentRunFailed({ cause: Option.getOrElse(this.maybeFailure, () => "no output is scripted") }),
     );
     return {
       output,
@@ -211,7 +218,22 @@ type Services = WorkflowComments.WorkflowComments | AgentRunner.AgentRunner | Fi
 const StoredFields = Schema.Record(Schema.String, Schema.Unknown);
 type StoredFields = typeof StoredFields.Type;
 
-const servicesOf = (organization: Organization) =>
+/**
+ * Whether a task at `place` is at `at`, as the server narrows a search: in front of a step means on a line into it or in
+ * its manual-entry queue.
+ */
+const isAt = (input: { readonly graph: WorkflowGraph; readonly place: Tasks.TaskPlace; readonly at: Tasks.TasksAt }): boolean => {
+  const { graph, place, at } = input;
+  if ("inFrontOf" in at) {
+    const into = graph.lines.filter((line) => "step" in line.to && line.to.step === at.inFrontOf).map((line) => line.id);
+    return ("line" in place && into.includes(place.line)) || ("manual" in place && place.manual === at.inFrontOf);
+  }
+  if ("step" in at) return "step" in place && place.step === at.step;
+  if ("end" in at) return "end" in place && place.end === at.end;
+  return "line" in place && place.line === at.line;
+};
+
+const servicesOf = (organization: Organization, graph: WorkflowGraph) =>
   Layer.mergeAll(
     Layer.succeed(WorkflowComments.WorkflowComments, organization.comments),
     Layer.succeed(AgentRunner.AgentRunner, organization.agent),
@@ -222,7 +244,8 @@ const servicesOf = (organization: Organization) =>
         const where = Option.getOrElse(query.maybeWhere, (): StoredFields => ({}));
         const isFound = (one: Tasks.FoundTask) => {
           const fields = Schema.decodeUnknownSync(StoredFields)(one.fields);
-          return Object.entries(where).every(([key, value]) => Option.contains(Record.get(fields, key), value));
+          const isThere = Option.match(query.maybeAt, { onNone: () => true, onSome: (at) => isAt({ graph, place: one.at, at }) });
+          return isThere && Object.entries(where).every(([key, value]) => Option.contains(Record.get(fields, key), value));
         };
         return organization.otherTasks().filter(isFound).slice(0, query.limit);
       },
@@ -285,7 +308,7 @@ export const runStep = <Fields extends object>(input: {
         files: [...task.files.filter((file) => !files.some(({ name }) => name === file.name)), ...files],
       };
     }),
-    Effect.provide(servicesOf(input.organization)),
+    Effect.provide(servicesOf(input.organization, input.workflow.graph)),
   );
 
 /** The settings of a run that most tests leave as they are. */
@@ -297,7 +320,20 @@ export const RUN_DEFAULTS = {
   otherTasks: () => [],
   /** Runs before a step's code, as another task acting in between would. */
   beforeStep: () => {},
+  /**
+   * The steps whose failed runs are tried again as the platform's engine does: up to the step's retry limit, then the task
+   * leaves through its `giveUp`, with the note the engine writes. A failed run of any other step fails the test's run.
+   */
+  retried: [],
 };
+
+/** What one run of a step left: its end state and note, and the task's fields and files after it. */
+interface StepDone {
+  readonly endState: string;
+  readonly maybeNote: Option.Option<string>;
+  readonly fields: StoredFields;
+  readonly files: ReadonlyArray<TaskFile>;
+}
 
 /**
  * One task through the compiled workflow in memory: each step's own code runs on the fakes, and the platform's own
@@ -313,6 +349,7 @@ export const runTask = async <Fields extends object>(input: {
   readonly maybeRunTwice: Option.Option<string>;
   readonly otherTasks: Organization["otherTasks"];
   readonly beforeStep: (step: string) => void;
+  readonly retried: ReadonlyArray<string>;
 }) => {
   const { graph, runnableSteps } = input.workflow;
   const organization: Organization = { comments: input.comments, agent: input.agent, jev: input.jev, files: new MemoryFiles(), otherTasks: input.otherTasks };
@@ -321,6 +358,7 @@ export const runTask = async <Fields extends object>(input: {
   const selections: Array<{ step: string } & SelectedModel> = [];
   let at: LineEnd = Option.getOrThrow(Array.findFirst(graph.lines, (line) => "event" in line.from)).to;
   let travelled: Travelled = [];
+  let failedInARow = 0;
   for (let turn = 0; turn < 50 && "step" in at; turn++) {
     const name: string = at.step;
     const step = Option.getOrThrow(Record.get(runnableSteps, name));
@@ -346,7 +384,21 @@ export const runTask = async <Fields extends object>(input: {
     input.beforeStep(name);
     const run = runStep({ workflow: input.workflow, organization, step: name, task, maybeModelChoice });
     if (Option.contains(input.maybeRunTwice, name)) await Effect.runPromise(run);
-    const outcome = await Effect.runPromise(run);
+    const maybeRetries = Option.filter(step.maybeRetries, () => input.retried.includes(name));
+    let outcome: StepDone;
+    if (Option.isSome(maybeRetries)) {
+      const exit = await Effect.runPromiseExit(run);
+      failedInARow = Exit.isFailure(exit) ? failedInARow + 1 : 0;
+      if (Exit.isSuccess(exit)) outcome = exit.value;
+      else if (failedInARow < maybeRetries.value.limit) continue;
+      else {
+        // As the engine's `fail` leaves a step whose runs failed as often as its retries allow: a note no step wrote.
+        const note = `${name} gave up after ${failedInARow} failed runs in a row; the last: ${Cause.pretty(exit.cause).slice(0, 500)}`;
+        task = { ...task, notes: [...task.notes, { workflow: "commentAnswering", note, at: turn }] };
+        outcome = { endState: maybeRetries.value.giveUp, maybeNote: Option.none(), fields: task.fields, files: task.files };
+        failedInARow = 0;
+      }
+    } else outcome = await Effect.runPromise(run);
     const noteOf = (note: string): TaskNote => ({ workflow: "commentAnswering", step: name, note, at: turn });
     const next = Option.getOrThrowWith(
       lineOutOfStep({ graph, step: name, endState: outcome.endState, travelled }),

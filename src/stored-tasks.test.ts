@@ -11,6 +11,8 @@ import { FakeComments, MemoryFiles, runStep, ScriptedAgent, ScriptedJev } from "
 const PERSON = { kind: "person", account: "member" } as const;
 const CLANKER = { kind: "agent", agent: "clanker", workflow: "commentAnswering", run: "r" } as const;
 const LINK = "https://github.com/jive-sh/x/pull/3";
+/** What Report outcome says of work that stopped with no reason stored, which it doesn't invent. */
+const NO_REASON = "stopped: the work failed 3 times in a row, and no reason was stored that I can show; task task-1 of Comment answering has the details";
 
 /** The conversation the stored tasks are about: c1 asks for a change, c2 is its plan and c3 approves it. */
 const conversation = () => {
@@ -289,7 +291,7 @@ describe("a stored task", () => {
       files: {},
       outputs: [],
       endState: "stopped",
-      note: Option.some("stopped: the work report never passed its check"),
+      note: Option.some(NO_REASON),
       after: WORKING,
       writes: ["edit c4"],
     },
