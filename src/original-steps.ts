@@ -8,6 +8,13 @@ type OriginalStep = (typeof original.runnableSteps)[string];
 type Services = AgentRunner.AgentRunner | FileStore.FileStore | Tasks.Tasks | WorkflowComments.WorkflowComments;
 
 /**
+ * A task's place as the code of 0.4.0 reads it. Version 1 of the platform has no manual-entry queue (7.3.0), where a task
+ * moved to a step by hand waits in front of it, so such a task is on the queue the platform names `manual:<step>`, as if
+ * on a line. 0.4.0 reads only a found task's id, so every task it found before it still finds.
+ */
+const placeBefore = (at: Tasks.TaskPlace): Original.Tasks.TaskPlace => ("manual" in at ? { line: `manual:${at.manual}` } : at);
+
+/**
  * The services a worker of today gives a run, as the code of 0.4.0 calls them. A run is given only what its step declares:
  * one it doesn't is looked for only when the step calls it, and fails the run then.
  */
@@ -34,18 +41,20 @@ const asCalledBefore = (given: Context.Context<Services>) =>
         }),
     }),
     Context.add(Original.Tasks.Tasks, {
-      find: (asked) =>
-        Context.get(given, Tasks.Tasks).find({
+      *find(asked) {
+        const found = yield* Context.get(given, Tasks.Tasks).find({
           maybeWorkflow: Option.fromUndefinedOr(asked.workflow),
           maybeWhere: Option.fromUndefinedOr(asked.where),
           maybeAt: Option.fromUndefinedOr(asked.at),
           limit: asked.limit,
-        }),
+        });
+        return found.map((task) => ({ ...task, at: placeBefore(task.at) }));
+      },
     }),
   );
 
 /**
- * A step of 0.4.0, built with version 1 of the platform, as a worker of version 5 runs one: the same code, end states,
+ * A step of 0.4.0, built with version 1 of the platform, as a worker of today runs one: the same code, end states,
  * grants and retries. Without this the worker refuses it, since it can't read what such a step says.
  */
 const asStepOfToday = (step: OriginalStep): RunnableStep<Fields, string, Services> => ({
