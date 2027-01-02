@@ -4,6 +4,7 @@ import {
   activityOfGraph,
   AgentRunner,
   FileStore,
+  type GraphStep,
   jev,
   MODEL_BINDING_DEFAULTS,
   problemsOf,
@@ -30,14 +31,24 @@ const reacted = (comment: string) => ({ source: "workflow-diagram", comment, eve
 const DEFAULTS = { ...RUN_DEFAULTS, workflow: commentAnswering, jev: new ScriptedJev() };
 
 const found = <A>(items: ReadonlyArray<A>, isWanted: (item: A) => boolean) => Option.getOrThrow(Array.findFirst(items, isWanted));
+/** What a step of a graph says it does, where it says anything. */
+const effectsOf = (step: GraphStep) =>
+  pipe(
+    Option.fromUndefinedOr(step.activity),
+    Option.flatMap((activity) => Option.fromUndefinedOr(activity.effects)),
+    Option.filter((effects) => effects.length > 0),
+  );
 /** What an agent was asked in its `call`th run, counted from 0. */
 const askedOf = <A>({ asked }: { readonly asked: ReadonlyArray<A> }, call: number) => Option.getOrThrow(Array.get(asked, call));
 
 test("the diagram distinguishes unbound model requirements from connector display names", () => {
   const activity = activityOfGraph(commentAnswering.graph, { [STYLE_JUDGE]: jev });
-  // A diagram comment's task is made by the organization's server; the event names the git host's events, which a mapper makes tasks of.
+  // One start event for each source: the diagram's keeps the id the organization's server makes its tasks at, and a mapper
+  // makes tasks of the providers' events.
   expect(activity.inputs).toMatchObject([
-    { name: "event", resource: "repository", eventTypes: ["pull_request.comment.created", "pull_request.comment.reacted"] },
+    { name: "event", id: "task", resource: "workflow-diagram", eventTypes: ["comment", "reaction"] },
+    { name: "event", id: "pullRequestComment", resource: "repository", eventTypes: ["pull_request.comment.created", "pull_request.comment.reacted"] },
+    { name: "event", id: "documentComment", resource: "document", eventTypes: ["document.comment"] },
   ]);
   const step = (id: string) => found(activity.steps, (one) => one.id === id);
   expect(step("answer").kind).toBe("agent");
@@ -55,6 +66,7 @@ test("the diagram distinguishes unbound model requirements from connector displa
   expect(step("reportOutcome")).toHaveProperty("effects", [
     { op: "action", resource: "workflow-diagram", name: "edit" },
     { op: "action", resource: "repository", name: "editPullRequestComment" },
+    { op: "action", resource: "document", name: "editReply" },
   ]);
 });
 
@@ -79,7 +91,7 @@ test("each compiled input and outcome has one named queue, including failures an
   }
 });
 
-test("only the two agents and the style decision receive model grants, and each step that reads or writes comments the repository", () => {
+test("only the two agents and the style decision receive model grants, and each step that reads or writes comments the repository and the document", () => {
   const { graph, runnableSteps } = commentAnswering;
   expect(graph.steps).toHaveLength(10);
   const writer = { provider: "agentic", type: "generative-inference", permissions: ["generate"] };
@@ -90,10 +102,12 @@ test("only the two agents and the style decision receive model grants, and each 
     writer4: writer,
     styleJudge: { provider: "classifier", type: "classifier", permissions: ["classify"] },
     repository: { provider: "git-host", type: "repository", permissions: ["read", "comment"] },
+    document: { provider: "document", type: "document", permissions: ["read", "comment"] },
   });
   const writers = ["writer1", "writer2", "writer3", "writer4"];
-  const comments = { group: Option.none(), grants: Option.some(["repository"]) };
-  const agent = { group: Option.some("drafting"), grants: Option.some([...writers, "repository"]) };
+  const sources = ["repository", "document"];
+  const comments = { group: Option.none(), grants: Option.some(sources) };
+  const agent = { group: Option.some("drafting"), grants: Option.some([...writers, ...sources]) };
   const granted: Readonly<Record<string, typeof agent>> = {
     decide: comments,
     markSeen: comments,
@@ -198,11 +212,23 @@ test("the unbound workflow runs 0.4.0's graph unchanged with the shared diagram 
   expect(workflow.graph).toHaveProperty("title", "Comment answering");
   // Its tasks come from diagram comments only, as 0.9.4's did, whatever the current diagram's start event names.
   expect(events).toEqual([{ id: "task", kind: "task", source: { resource: "workflow-diagram", eventTypes: ["comment", "reaction"] } }]);
+  // Its labels are the current diagram's.
   for (const step of steps) {
     const activity = Option.getOrThrow(Option.fromUndefinedOr(found(commentAnswering.graph.steps, (other) => other.id === step.id).activity));
     expect(activity.description).toMatch(/\S/);
-    expect(step).toHaveProperty("activity", activity);
+    expect(step).toMatchObject({ activity: Struct.omit(activity, ["effects"]) });
   }
+  // What its steps do reaches diagram comments only, as 0.9.4 said, however many sources the current diagram has.
+  const onDiagram = (name: string) => ({ op: "action" as const, resource: "workflow-diagram", name });
+  expect(Object.fromEntries(steps.flatMap((step) => Option.toArray(Option.map(effectsOf(step), (effects) => [step.id, effects] as const))))).toEqual({
+    decide: [onDiagram("get")],
+    markSeen: [onDiagram("react")],
+    answer: [onDiagram("get")],
+    postReply: [onDiagram("get"), onDiagram("reply"), onDiagram("react")],
+    acknowledge: [onDiagram("get"), onDiagram("reply")],
+    work: [onDiagram("get")],
+    reportOutcome: [onDiagram("edit")],
+  });
   expect(found(lines, ({ from }) => "step" in from && from.step === "checkReply" && from.endState === "ok")).toMatchObject({
     to: { step: "postReply" },
     guard: "Draft verified",
@@ -416,7 +442,16 @@ describe("an approved plan", () => {
     const claims = new KeyClaims();
     const agent = new ScriptedAgent([DONE]);
     const others: Array<Tasks.FoundTask> = [];
-    const organization = { comments, agent, jev: new ScriptedJev(), files: new MemoryFiles(), gitHost: DEFAULTS.gitHost, otherTasks: () => others, claims };
+    const organization = {
+      comments,
+      agent,
+      jev: new ScriptedJev(),
+      files: new MemoryFiles(),
+      gitHost: DEFAULTS.gitHost,
+      maybeDocument: Option.none(),
+      otherTasks: () => others,
+      claims,
+    };
     const thumbsUp = { ...reacted(plan), plan };
     const racing = await runTask({
       ...DEFAULTS,

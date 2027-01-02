@@ -1,4 +1,4 @@
-import { type LineStart, sameStart, type Workflow, type WorkflowGraph } from "@jive-sh/workflow-platform";
+import { type GraphStep, type LineStart, sameStart, type Workflow, type WorkflowGraph } from "@jive-sh/workflow-platform";
 import { Array, Option, pipe } from "effect";
 import { commentAnswering as original } from "./generated/v04/generated/workflows";
 import { originalSteps } from "./original-steps";
@@ -6,8 +6,8 @@ import { WORKFLOW_DIAGRAM } from "./sources/workflow-diagram";
 
 /**
  * Where 0.4.0's tasks come from: comments and reactions on a workflow's diagram, which the organization's server makes
- * tasks of. The current diagram's start event names a git host's pull request events instead, which 0.4.0's steps can't
- * read, so 0.4.0's start event keeps the source the diagram gave it before.
+ * tasks of. The current diagram has a start event for each source, the diagram's among them, and 0.4.0's steps read
+ * only diagram comments, so 0.4.0's one start event keeps the diagram comments' source.
  */
 const DIAGRAM_COMMENT_SOURCE = { resource: WORKFLOW_DIAGRAM, eventTypes: ["comment", "reaction"] };
 
@@ -19,6 +19,24 @@ const labelledAs = (from: LineStart): LineStart =>
   "step" in from && from.step === "acknowledge" && from.endState === "failed" ? { step: "acknowledge", endState: "notAcknowledged" } : from;
 
 type InstalledWorkflow = Omit<Workflow.WorkflowDefinition<typeof original.task.fields>, "runnableSteps"> & { readonly runnableSteps: typeof originalSteps };
+type Activity = NonNullable<GraphStep["activity"]>;
+
+/**
+ * A step's activity as the current diagram labels it, less what it does on a resource the diagram declares (a repository,
+ * a document): 0.4.0 declares none and reaches only diagram comments, so its graph says what 0.9.4's did.
+ */
+const onDiagramCommentsOnly =
+  (diagram: WorkflowGraph) =>
+  (activity: Activity): Activity => {
+    const declared = Option.match(Option.fromUndefinedOr(diagram.resources), {
+      onNone: (): ReadonlyArray<string> => [],
+      onSome: (resources) => Object.keys(resources),
+    });
+    return Option.match(Option.fromUndefinedOr(activity.effects), {
+      onNone: () => activity,
+      onSome: (effects) => ({ ...activity, effects: effects.filter((effect) => effect.op === "enqueue" || !declared.includes(effect.resource)) }),
+    });
+  };
 
 /**
  * Install the published 0.4.0 worker, prompt, graph and provenance without any model requirements, taking tasks from
@@ -39,6 +57,7 @@ export const withoutStyleJudge = (diagram: WorkflowGraph): InstalledWorkflow => 
       pipe(
         Array.findFirst(diagram.steps, (other) => other.id === step.id),
         Option.flatMap((other) => Option.fromUndefinedOr(other.activity)),
+        Option.map(onDiagramCommentsOnly(diagram)),
         Option.match({ onNone: () => step, onSome: (activity) => ({ ...step, activity }) }),
       ),
     ),

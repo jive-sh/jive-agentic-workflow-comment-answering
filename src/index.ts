@@ -13,3 +13,6 @@ export { checkWork } from "./steps/check-work";
 export { reportOutcome } from "./steps/report-outcome";
 export { PULL_REQUEST_EVENT, pullRequestCommentFields } from "./sources/pull-request-events";
 export { PULL_REQUEST_SOURCE } from "./sources/pull-request";
+export { DOCUMENT_EVENT, documentCommentFields } from "./sources/document-events";
+export { DOCUMENT_SOURCE } from "./sources/document";
+export { PROVIDER_SOURCES, type ProviderSource, withSources } from "./with-sources";

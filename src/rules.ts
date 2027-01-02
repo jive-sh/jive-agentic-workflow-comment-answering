@@ -24,6 +24,8 @@ export const PLAN_EDITED = `${COULD_NOT} it was edited after I posted it, so nob
 /** What the acknowledgement says of a plan someone edited between two passes of Work, after the first may have changed files. */
 export const PLAN_EDITED_WHILE_WORKING = `${AGENT_PREFIX} I stopped carrying out the plan: it was edited while I was working on it. Some of it may already be done.`;
 export const SEEN = "👀";
+/** A reply of exactly this is a seen mark, the agent's where a source has no reactions, and another automation's on a person's account. */
+export const SEEN_REPLY = "...";
 export const APPROVE = "👍";
 /** 👍 alone or with a skin tone, which a person means the same way. */
 const APPROVALS: ReadonlyArray<string> = [APPROVE, ...["🏻", "🏼", "🏽", "🏾", "🏿"].map((tone) => APPROVE + tone)];
@@ -37,7 +39,7 @@ type Comment = SourceComment;
  * which another automation on the person's account posts to say it saw a comment.
  */
 export const isAgentPost = (comment: Comment): boolean =>
-  comment.author.kind === "agent" || comment.text.trimStart().startsWith("🤖") || comment.text.trim() === "...";
+  comment.author.kind === "agent" || comment.text.trimStart().startsWith("🤖") || comment.text.trim() === SEEN_REPLY;
 
 /** Whether a post is an agent's plan. */
 export const isPlan = (comment: Comment): boolean => comment.author.kind === "agent" && comment.text.startsWith(`${AGENT_PREFIX} ${PLAN_HEADING}`);
@@ -89,7 +91,8 @@ export type Decision =
  * where the source takes a "yes". An approval names every person who gave it, for the source to say whose counts.
  * Approving a plan someone already took up is still an approval: Acknowledge ends it `alreadyApproved`. A comment asks
  * nothing when it is an agent's post. Every other person's comment is for the agent: tagged or not on a source where
- * every comment counts, as on a workflow's diagram, and only tagged on one where it needs the tag. Pure.
+ * every comment counts, as on a workflow's diagram or in a document, and only tagged on one where it needs the
+ * tag. Pure.
  */
 export const decide = (input: {
   readonly event: "comment" | "reaction";

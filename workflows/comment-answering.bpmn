@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Comment answering: a comment left on an element of a workflow's diagram, or on a pull request of the repository the
-     workflow is bound to, becomes a task. A diagram comment's task is made by the organization's server, and a pull request
-     comment's by the git host's event this start event names. Decide says whether it is
+<!-- Comment answering: a comment left on an element of a workflow's diagram, on a pull request of the repository the
+     workflow is bound to, or in the document it is bound to, becomes a task. Each source has its own start event: a diagram
+     comment's task is made by the organization's server at the event `task`, which keeps that id, and a pull request's or
+     a document's comment's by the provider's event its start event names. Decide says whether it is
      for the agent; Mark seen puts 👀 on it; Answer drafts an answer or a plan; Check reply verifies the draft, sending it
      back on a line capped at two travels; Check style holds it to the style guide, sending it back on its own line
      capped at two travels; Post reply posts it once and takes 👀 off. A person's approval of a plan is
@@ -15,13 +16,23 @@
                   id="commentAnsweringDefinitions" targetNamespace="https://jive.sh/workflows">
   <bpmn:message id="commentMessage" name="a comment" />
   <bpmn:process id="commentAnswering" name="Comment answering" isExecutable="true" jive:export="commentAnswering" jive:module="./src/comment-answering.ts">
-    <bpmn:startEvent id="commentArrives" name="Comment or reaction received" jive:kind="task" jive:schema="commentTask" jive:resource="repository" jive:eventTypes="pull_request.comment.created pull_request.comment.reacted">
+    <bpmn:startEvent id="task" name="Comment or reaction received" jive:kind="task" jive:schema="commentTask" jive:resource="workflow-diagram" jive:eventTypes="comment reaction">
       <bpmn:outgoing>toDecide</bpmn:outgoing>
+      <bpmn:messageEventDefinition messageRef="commentMessage" />
+    </bpmn:startEvent>
+    <bpmn:startEvent id="pullRequestComment" name="Pull request comment or 👍 received" jive:kind="task" jive:schema="commentTask" jive:resource="repository" jive:eventTypes="pull_request.comment.created pull_request.comment.reacted">
+      <bpmn:outgoing>pullRequestToDecide</bpmn:outgoing>
+      <bpmn:messageEventDefinition messageRef="commentMessage" />
+    </bpmn:startEvent>
+    <bpmn:startEvent id="documentComment" name="Document comment received" jive:kind="task" jive:schema="commentTask" jive:resource="document" jive:eventTypes="document.comment">
+      <bpmn:outgoing>documentToDecide</bpmn:outgoing>
       <bpmn:messageEventDefinition messageRef="commentMessage" />
     </bpmn:startEvent>
 
     <bpmn:serviceTask id="decide" name="Decide" jive:kind="code" jive:export="decide">
       <bpmn:incoming>toDecide</bpmn:incoming>
+      <bpmn:incoming>pullRequestToDecide</bpmn:incoming>
+      <bpmn:incoming>documentToDecide</bpmn:incoming>
       <bpmn:outgoing>fromDecide</bpmn:outgoing>
     </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="decideEnds" name="for the agent?" jive:ends="decide">
@@ -166,7 +177,9 @@
       <bpmn:incoming>reportOutcomeFails</bpmn:incoming>
     </bpmn:endEvent>
 
-    <bpmn:sequenceFlow id="toDecide" sourceRef="commentArrives" targetRef="decide" />
+    <bpmn:sequenceFlow id="toDecide" sourceRef="task" targetRef="decide" />
+    <bpmn:sequenceFlow id="pullRequestToDecide" sourceRef="pullRequestComment" targetRef="decide" />
+    <bpmn:sequenceFlow id="documentToDecide" sourceRef="documentComment" targetRef="decide" />
     <bpmn:sequenceFlow id="fromDecide" sourceRef="decide" targetRef="decideEnds" />
     <bpmn:sequenceFlow id="forAgent" name="forAgent" sourceRef="decideEnds" targetRef="markSeen" jive:guard="Reply requested" />
     <bpmn:sequenceFlow id="notForAgent" name="notForAgent" sourceRef="decideEnds" targetRef="endIgnored" jive:guard="No reply needed" />

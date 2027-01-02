@@ -51,7 +51,16 @@ const runStored = async ({ step, comments, fields, files, agent }: Stored) => {
   return Effect.runPromiseExit(
     runStep({
       workflow: commentAnswering,
-      organization: { comments, agent, jev: new ScriptedJev(), files: store, gitHost: new FakePullRequests(), otherTasks: () => [], claims: new KeyClaims() },
+      organization: {
+        comments,
+        agent,
+        jev: new ScriptedJev(),
+        files: store,
+        gitHost: new FakePullRequests(),
+        maybeDocument: Option.none(),
+        otherTasks: () => [],
+        claims: new KeyClaims(),
+      },
       taskId: "task-1",
       step,
       task: { fields: decodeFields(fields), files: stored, notes: [] },

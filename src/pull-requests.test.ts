@@ -231,8 +231,16 @@ describe("a 👍 on the agent's plan", () => {
     const worker = new ScriptedAgent([DONE]);
     const others: Array<Tasks.FoundTask> = [];
     const anas = { ...reacted(plan), plan };
-    const files = new MemoryFiles();
-    const organization = { comments: new FakeComments(), agent: worker, jev: new ScriptedJev(), files, gitHost, otherTasks: () => others, claims };
+    const organization = {
+      comments: new FakeComments(),
+      agent: worker,
+      jev: new ScriptedJev(),
+      files: new MemoryFiles(),
+      gitHost,
+      maybeDocument: Option.none(),
+      otherTasks: () => others,
+      claims,
+    };
     /** Ana's task, where `Tasks.find` reads it. */
     const anaAt = (fields: Readonly<Record<string, unknown>>, at: Tasks.TaskPlace) => ({
       taskId: "task-ana",

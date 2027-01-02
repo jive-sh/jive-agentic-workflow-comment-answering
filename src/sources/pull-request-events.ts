@@ -1,12 +1,9 @@
-import { COMMENT_TASK_EVENT, type ResourceEventMapper } from "@jive-sh/workflow-platform";
+import type { ResourceEventMapper } from "@jive-sh/workflow-platform";
 import { Option, pipe, Schema } from "effect";
 import { commentRef, PULL_REQUEST_SOURCE } from "./pull-request";
 
-/**
- * The start event a git host's pull request comments and reactions arrive at: the one every comment's task starts at, which the
- * organization's server starts a diagram comment's task at too.
- */
-export const PULL_REQUEST_EVENT = COMMENT_TASK_EVENT;
+/** The start event a git host's pull request comments and reactions arrive at, which the diagram names by its element's id. */
+export const PULL_REQUEST_EVENT = "pullRequestComment";
 
 /** The payload fields the task is made from, of both events; every other field the provider sends is left out. */
 const CommentPayload = Schema.Struct({ prNumber: Schema.Int.check(Schema.isGreaterThan(0)), commentId: Schema.String });

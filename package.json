@@ -39,11 +39,12 @@
     "comment-answering-v04": "npm:jive-agentic-workflow-comment-answering@0.4.0",
     "convex": "^1.51.0",
     "effect": "4.1.7",
-    "jive-abstract-agentic-workflow": "0.14.0",
+    "jive-abstract-agentic-workflow": "0.17.0",
     "typescript": "^5.9.3"
   },
   "dependencies": {
     "jive-resource-provider-classifier": "0.2.1",
+    "jive-resource-provider-document": "0.2.0",
     "jive-resource-provider-git-host": "0.17.0",
     "workflow-platform-v1": "npm:@jive-sh/workflow-platform@1.18.1"
   }
