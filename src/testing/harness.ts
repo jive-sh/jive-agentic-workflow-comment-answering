@@ -1,6 +1,7 @@
 import {
   AgentRunner,
   FileStore,
+  type BoundResource,
   type LineEnd,
   lineOutOfStep,
   Resources,
@@ -16,6 +17,8 @@ import {
   type WorkflowGraph,
 } from "@jive-sh/workflow-platform";
 import { Array, Cause, Effect, Exit, Layer, Option, pipe, Record, Schema, Struct } from "effect";
+import type { CommentReaction } from "jive-resource-provider-git-host";
+import { commentRef, PULL_REQUEST_SOURCE } from "../sources/pull-request";
 import { STYLE_JUDGE } from "../steps/shared";
 
 type Comment = WorkflowComments.WorkflowComment;
@@ -33,9 +36,9 @@ export class FakeComments implements WorkflowComments.IWorkflowComments {
   private next = 1;
 
   constructor(
-    readonly place = {
+    readonly place: WorkflowComments.CommentConversation["place"] = {
       workflow: "skillRefinement",
-      version: { kind: "current" } as const,
+      version: { kind: "current" },
       element: "step:judge",
       link: "https://jive.sh/comments",
       graph: { name: "skillRefinement" },
@@ -72,6 +75,11 @@ export class FakeComments implements WorkflowComments.IWorkflowComments {
       Array.findFirst(this.comments, (one) => one.id === id),
       () => new Error(`no comment ${id}`),
     );
+  }
+
+  /** The words of a comment changed, as the server lets only a comment's author, or a run of the workflow whose agent posted it. */
+  rewrite(input: { readonly comment: string; readonly text: string }) {
+    this.replace({ ...this.find(input.comment), text: input.text, maybeEditedAt: Option.some(this.next++) });
   }
 
   private replace(comment: StoredComment) {
@@ -195,6 +203,165 @@ export class ScriptedJev implements Resources.IResources {
   }
 }
 
+/** A conversation comment on a pull request, as a git host keeps it. */
+interface HostComment {
+  readonly id: string;
+  readonly number: number;
+  readonly author: string;
+  readonly body: string;
+  readonly byConnection: boolean;
+  readonly maybeKey: Option.Option<string>;
+  readonly reactions: ReadonlyArray<{ readonly reaction: CommentReaction; readonly by: string }>;
+  /** When it was posted, and when its words last changed, as the host counts time. */
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+/** What a connector sends for a field it has no value for, as JSON writes it: null, which this code never writes itself. */
+const NONE_ON_WIRE = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))("null");
+
+const ConversationArgs = Schema.Struct({ number: Schema.Number });
+const ReplyArgs = Schema.Struct({ number: Schema.Number, key: Schema.String, body: Schema.String });
+const EditArgs = Schema.Struct({ comment: Schema.String, body: Schema.String });
+const ReactArgs = Schema.Struct({
+  comment: Schema.String,
+  reaction: Schema.Literals(["+1", "-1", "laugh", "confused", "heart", "hooray", "rocket", "eyes"]),
+  on: Schema.Boolean,
+});
+const PermissionArgs = Schema.Struct({ login: Schema.String });
+
+/**
+ * The repository a workflow's `repository` resource is bound to, as its git-host connector answers a step's calls: one
+ * reply per pull request and key among the connection's own comments, a reaction put on or taken off once, an edit only
+ * of the connection's own comment, and each account's role. It records every write, and every call it is asked.
+ */
+export class FakePullRequests implements Resources.IResources {
+  readonly comments: Array<HostComment> = [];
+  readonly writes: Array<string> = [];
+  readonly calls: Array<string> = [];
+  readonly roles = new Map<string, "administer" | "write" | "read" | "none">();
+  /** The title and description of every pull request, as whoever opened it wrote them. */
+  title = "Fix links";
+  description = "Fixes the broken links.";
+  private next = 901;
+  /** The host's clock, one tick a write. */
+  private now = 1;
+
+  constructor(
+    readonly repository = "acme/site",
+    readonly login = "jive-acme",
+  ) {}
+
+  /** The run's binding of the workflow's `repository` resource to this repository. */
+  get bound(): BoundResource {
+    return { connection: "github", provider: "git-host", type: "repository", instance: this.repository, immutableId: "1296269" };
+  }
+
+  /** A comment on pull request `number`, by its id as a task holds it. The connection's own, with a key, is the agent's. */
+  add(input: { readonly number: number; readonly author: string; readonly body: string }): string {
+    return this.store({ ...input, byConnection: input.author === this.login, maybeKey: Option.none() });
+  }
+
+  /** `by` reacts to the comment whose id a task holds. */
+  react(input: { readonly comment: string; readonly reaction: CommentReaction; readonly by: string }) {
+    const comment = this.find(input.comment);
+    this.replace({ ...comment, reactions: [...comment.reactions, { reaction: input.reaction, by: input.by }] });
+  }
+
+  /** The comment whose id a task holds, or whose id the host gave it. */
+  find(id: string): HostComment {
+    return Option.getOrThrowWith(
+      Array.findFirst(this.comments, (one) => one.id === id || commentRef({ repository: this.repository, number: one.number, comment: one.id }) === id),
+      () => new Error(`no comment ${id}`),
+    );
+  }
+
+  /** Someone who may edit the comment whose id a task holds, as the host lets its author and those who may push, changes its words. */
+  editBy(input: { readonly comment: string; readonly body: string }) {
+    this.replace({ ...this.find(input.comment), body: input.body, updatedAt: ++this.now });
+  }
+
+  private store(input: Omit<HostComment, "id" | "reactions" | "createdAt" | "updatedAt">): string {
+    const id = String(this.next++);
+    const at = ++this.now;
+    this.comments.push({ ...input, id, reactions: [], createdAt: at, updatedAt: at });
+    return commentRef({ repository: this.repository, number: input.number, comment: id });
+  }
+
+  private replace(comment: HostComment) {
+    this.comments[this.comments.findIndex((one) => one.id === comment.id)] = comment;
+  }
+
+  *call(input: Parameters<Resources.IResources["call"]>[0]) {
+    const failed = (cause: unknown) => new Resources.ResourceCallFailed({ resource: input.resource, call: `${input.module}.${input.function}`, cause });
+    if (input.resource !== PULL_REQUEST_SOURCE || input.module !== "repositories") return yield* Effect.fail(failed("not the bound repository"));
+    this.calls.push(input.function);
+    switch (input.function) {
+      case "pullRequestConversation": {
+        const { number } = yield* pipe(Schema.decodeUnknownEffect(ConversationArgs)(input.args), Effect.mapError(failed));
+        const comments = this.comments.filter((one) => one.number === number);
+        if (comments.length === 0) return { status: "missing" };
+        return {
+          status: "found",
+          pullRequest: {
+            number,
+            title: this.title,
+            body: this.description,
+            state: "open",
+            url: `https://github.com/${this.repository}/pull/${number}`,
+          },
+          account: { login: this.login },
+          comments: comments.map((one) => ({
+            id: one.id,
+            author: one.author,
+            body: one.body,
+            createdAt: one.createdAt,
+            updatedAt: one.updatedAt,
+            url: `https://github.com/${this.repository}/pull/${number}#issuecomment-${one.id}`,
+            byConnection: one.byConnection,
+            key: Option.getOrElse(one.maybeKey, () => NONE_ON_WIRE),
+            reactions: one.reactions,
+          })),
+        };
+      }
+      case "replyToPullRequest": {
+        const { number, key, body } = yield* pipe(Schema.decodeUnknownEffect(ReplyArgs)(input.args), Effect.mapError(failed));
+        const url = (id: string) => `https://github.com/${this.repository}/pull/${number}#issuecomment-${id}`;
+        const maybeBefore = Array.findFirst(this.comments, (one) => one.number === number && one.byConnection && Option.contains(one.maybeKey, key));
+        if (Option.isSome(maybeBefore)) return { status: "alreadyPosted", comment: maybeBefore.value.id, url: url(maybeBefore.value.id) };
+        const ref = this.store({ number, author: this.login, body, byConnection: true, maybeKey: Option.some(key) });
+        this.writes.push(`reply ${ref}`);
+        const posted = this.find(ref);
+        return { status: "posted", comment: posted.id, url: url(posted.id) };
+      }
+      case "editPullRequestComment": {
+        const { comment, body } = yield* pipe(Schema.decodeUnknownEffect(EditArgs)(input.args), Effect.mapError(failed));
+        const found = this.find(comment);
+        if (!found.byConnection) return { status: "notOwn" };
+        this.writes.push(`edit ${found.id}`);
+        this.replace({ ...found, body, updatedAt: ++this.now });
+        return { status: "edited" };
+      }
+      case "reactToPullRequestComment": {
+        const { comment, reaction, on } = yield* pipe(Schema.decodeUnknownEffect(ReactArgs)(input.args), Effect.mapError(failed));
+        const found = this.find(comment);
+        const has = found.reactions.some((one) => one.reaction === reaction && one.by === this.login);
+        if (has !== on) {
+          this.writes.push(`${on ? "react" : "unreact"} ${reaction} ${found.id}`);
+          const others = found.reactions.filter((one) => !(one.reaction === reaction && one.by === this.login));
+          this.replace({ ...found, reactions: on ? [...found.reactions, { reaction, by: this.login }] : others });
+        }
+        return { status: "reacted" };
+      }
+      case "accountPermission": {
+        const { login } = yield* pipe(Schema.decodeUnknownEffect(PermissionArgs)(input.args), Effect.mapError(failed));
+        return { status: "found", role: Option.getOrElse(Option.fromUndefinedOr(this.roles.get(login)), () => "none" as const) };
+      }
+    }
+    return yield* Effect.fail(failed(`no function ${input.function}`));
+  }
+}
+
 /** The organization's file store in memory. */
 export class MemoryFiles implements FileStore.IFileStore {
   private readonly bytes = new Map<string, Uint8Array>();
@@ -259,6 +426,8 @@ interface Organization {
   /** The style judge. */
   readonly jev: ScriptedJev;
   readonly files: MemoryFiles;
+  /** The repository the workflow is bound to, whose pull requests' comments it answers. */
+  readonly gitHost: FakePullRequests;
   /** The workflow's other tasks, as `Tasks.find` reads them: each matched by every field its `where` names. */
   readonly otherTasks: () => ReadonlyArray<Tasks.FoundTask>;
   /** The keys the workflow's tasks hold (`Tasks.claimKey`), where a holder is found among `otherTasks`. */
@@ -290,7 +459,9 @@ const servicesOf = ({ organization, graph, taskId }: { readonly organization: Or
     Layer.succeed(WorkflowComments.WorkflowComments, organization.comments),
     Layer.succeed(AgentRunner.AgentRunner, organization.agent),
     Layer.succeed(FileStore.FileStore, organization.files),
-    Layer.succeed(Resources.Resources, organization.jev),
+    Layer.succeed(Resources.Resources, {
+      call: (input) => (input.resource === PULL_REQUEST_SOURCE ? organization.gitHost.call(input) : organization.jev.call(input)),
+    }),
     Layer.succeed(Tasks.Tasks, {
       *find(query) {
         const where = Option.getOrElse(query.maybeWhere, (): StoredFields => ({}));
@@ -349,7 +520,7 @@ export const runStep = <Fields extends object>(input: {
           maybeModelChoice: input.maybeModelChoice,
           maybeAffinityBranch: Option.none(),
           maybeGitCheckout: Option.none(),
-          resources: {},
+          resources: { [PULL_REQUEST_SOURCE]: input.organization.gitHost.bound },
         }),
       );
       const stored = yield* Option.match(outcome.maybeFields, {
@@ -374,6 +545,8 @@ export const RUN_DEFAULTS = {
   /** A step whose code runs twice in a row, as a run whose report was lost is run again, to show it writes nothing twice. */
   maybeRunTwice: Option.none(),
   otherTasks: () => [],
+  /** A repository with no pull request comment, for a task whose comment is on a diagram. */
+  gitHost: new FakePullRequests(),
   /** Runs before a step's code, as another task acting in between would. */
   beforeStep: () => {},
   /**
@@ -404,7 +577,8 @@ export const runTask = async <Fields extends object>(input: {
   readonly comments: FakeComments;
   readonly agent: ScriptedAgent;
   readonly jev: ScriptedJev;
-  readonly fields: { readonly source: "workflow-diagram"; readonly comment: string; readonly event: "comment" | "reaction" };
+  readonly fields: { readonly source: string; readonly comment: string; readonly event: "comment" | "reaction" };
+  readonly gitHost: FakePullRequests;
   readonly unavailable: ReadonlyArray<string>;
   readonly maybeRunTwice: Option.Option<string>;
   readonly otherTasks: Organization["otherTasks"];
@@ -419,6 +593,7 @@ export const runTask = async <Fields extends object>(input: {
     agent: input.agent,
     jev: input.jev,
     files: new MemoryFiles(),
+    gitHost: input.gitHost,
     otherTasks: input.otherTasks,
     claims: Option.getOrElse(input.maybeClaims, () => new KeyClaims()),
   };

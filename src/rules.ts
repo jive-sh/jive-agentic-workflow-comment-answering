@@ -1,10 +1,11 @@
-import type { TaskNote, WorkflowComments } from "@jive-sh/workflow-platform";
+import type { TaskNote } from "@jive-sh/workflow-platform";
 import { Array, Option } from "effect";
+import type { SourceComment, SourceRules } from "./sources/comment-source";
 
 /**
  * The rules for talking to the agent, carried over from skill-sync's comment watch. Every agent post starts with
  * `🤖:`, so a post that does is never for the agent, whoever wrote it. A plan starts `🤖: **Plan**`, and a person approves
- * it with a reply of "yes" (or "@clanker yes") or a 👍, as `decide` says exactly. Pure.
+ * it with a reply of "yes" (or "@clanker yes") or a 👍, as its source's rules allow and `decide` says exactly. Pure.
  */
 
 /** The name a comment tags the agent with, without its @. */
@@ -15,6 +16,13 @@ export const PLAN_HEADING = "**Plan**";
 export const ACKNOWLEDGEMENT = `${AGENT_PREFIX} Plan is approved, working on it...`;
 export const DONE_IN = `${AGENT_PREFIX} Done in`;
 export const COULD_NOT = `${AGENT_PREFIX} I couldn't carry out the plan:`;
+/**
+ * What the acknowledgement says of a plan someone edited after the agent posted it: an approval approves the words the
+ * person read, and a source doesn't say when a 👍 was given, so no edit of a plan is carried out.
+ */
+export const PLAN_EDITED = `${COULD_NOT} it was edited after I posted it, so nobody approved what it says now.`;
+/** What the acknowledgement says of a plan someone edited between two passes of Work, after the first may have changed files. */
+export const PLAN_EDITED_WHILE_WORKING = `${AGENT_PREFIX} I stopped carrying out the plan: it was edited while I was working on it. Some of it may already be done.`;
 export const SEEN = "👀";
 export const APPROVE = "👍";
 /** 👍 alone or with a skin tone, which a person means the same way. */
@@ -22,7 +30,7 @@ const APPROVALS: ReadonlyArray<string> = [APPROVE, ...["🏻", "🏼", "🏽", "
 /** The most a source's comment holds, the Jive app's 8000 characters, less room for the prefix and the plan heading. */
 export const MOST_REPLY_CHARACTERS = 7_980;
 
-type Comment = WorkflowComments.WorkflowComment;
+type Comment = SourceComment;
 
 /**
  * Whether a post is an agent's: posted by an agent, starting with 🤖 (with or without the colon), or exactly "...",
@@ -64,31 +72,50 @@ const isNewestPlan = (input: { readonly plan: string; readonly comments: Readonl
     (at) => !input.comments.slice(at + 1).some(isPlan),
   );
 
-/** What a comment asks of the workflow. */
+/**
+ * What a comment asks of the workflow. An answer names who asked, and an approval the accounts that gave it: whose right
+ * to ask or to approve the source decides.
+ */
 export type Decision =
-  { readonly kind: "forAgent" } | { readonly kind: "notForAgent"; readonly why: string } | { readonly kind: "approves"; readonly plan: string };
+  | { readonly kind: "forAgent"; readonly asker: string }
+  | { readonly kind: "notForAgent"; readonly why: string }
+  | { readonly kind: "approves"; readonly plan: string; readonly approvers: ReadonlyArray<string> };
 
 /**
- * What a new comment or a person's reaction asks. The approval rule: a comment or reaction approves a plan only when the
- * plan is the agent's post starting `🤖: **Plan**` and no newer plan follows it in its conversation, and either a person
- * (never an agent) has a 👍, in any skin tone, on that plan itself, or a person's reply whose newest earlier agent post in
- * the conversation is that plan says yes (`saysYes`). Approving a plan someone already took up is still an approval:
- * Acknowledge ends it `alreadyApproved`. A comment asks nothing when it is an agent's post. Every other person's comment on
- * a workflow's diagram is for the agent, tagged or not, as in a Google Doc. Pure.
+ * What a new comment or a person's reaction asks, by its source's rules. The approval rule: a comment or reaction
+ * approves a plan only when the plan is the agent's post starting `🤖: **Plan**` and no newer plan follows it in its
+ * conversation, and either a person (never an agent) has a 👍, in any skin tone, on that plan itself, where the source
+ * takes a 👍, or a person's reply whose newest earlier agent post in the conversation is that plan says yes (`saysYes`),
+ * where the source takes a "yes". An approval names every person who gave it, for the source to say whose counts.
+ * Approving a plan someone already took up is still an approval: Acknowledge ends it `alreadyApproved`. A comment asks
+ * nothing when it is an agent's post. Every other person's comment is for the agent: tagged or not on a source where
+ * every comment counts, as on a workflow's diagram, and only tagged on one where it needs the tag. Pure.
  */
-export const decide = (input: { readonly event: "comment" | "reaction"; readonly comment: Comment; readonly comments: ReadonlyArray<Comment> }): Decision => {
-  const { comment, comments } = input;
+export const decide = (input: {
+  readonly event: "comment" | "reaction";
+  readonly comment: Comment;
+  readonly comments: ReadonlyArray<Comment>;
+  readonly rules: SourceRules;
+}): Decision => {
+  const { comment, comments, rules } = input;
   if (input.event === "reaction") {
-    const approvedByPerson = comment.reactions.some((reaction) => APPROVALS.includes(reaction.emoji) && reaction.by.kind === "person");
-    if (!isPlan(comment) || !approvedByPerson) return { kind: "notForAgent", why: "the reaction is no person's 👍 on a plan" };
+    const approvers = rules.approvesByThumbsUp
+      ? comment.reactions.flatMap((reaction) => (APPROVALS.includes(reaction.emoji) && reaction.by.kind === "person" ? [reaction.by.account] : []))
+      : [];
+    if (!isPlan(comment) || approvers.length === 0) return { kind: "notForAgent", why: "the reaction is no person's 👍 on a plan" };
     if (!isNewestPlan({ plan: comment.id, comments })) return { kind: "notForAgent", why: `the plan ${comment.id} is not the newest plan of its conversation` };
-    return { kind: "approves", plan: comment.id };
+    return { kind: "approves", plan: comment.id, approvers };
   }
-  if (isAgentPost(comment)) return { kind: "notForAgent", why: "it is an agent's post" };
+  if (isAgentPost(comment) || comment.author.kind !== "person") return { kind: "notForAgent", why: "it is an agent's post" };
+  const { account } = comment.author;
   const maybeAt = Array.findFirstIndex(comments, (one) => one.id === comment.id);
   const maybeNewestAgentPost = Option.flatMap(maybeAt, (at) => Array.findLast(comments.slice(0, at), isAgentPost));
-  const maybePlan = Option.filter(maybeNewestAgentPost, (post) => isPlan(post) && isNewestPlan({ plan: post.id, comments }) && saysYes(comment.text));
-  return Option.match(maybePlan, { onNone: () => ({ kind: "forAgent" }), onSome: (plan) => ({ kind: "approves", plan: plan.id }) });
+  const maybePlan = Option.filter(
+    maybeNewestAgentPost,
+    (post) => rules.approvesByYes && isPlan(post) && isNewestPlan({ plan: post.id, comments }) && saysYes(comment.text),
+  );
+  if (Option.isSome(maybePlan)) return { kind: "approves", plan: maybePlan.value.id, approvers: [account] };
+  return rules.needsTag && !tagsAgent(comment.text) ? { kind: "notForAgent", why: `it doesn't tag @${AGENT}` } : { kind: "forAgent", asker: account };
 };
 
 /** A draft as the agent writes it. */
@@ -219,8 +246,8 @@ export const workReportProblems = (report: WorkReport): ReadonlyArray<string> =>
 export const outcomeText = (outcome: { readonly kind: "done"; readonly report: WorkReport } | { readonly kind: "failed"; readonly why: string }): string =>
   outcome.kind === "done" ? `${DONE_IN} ${outcome.report.link.trim()}\n\n${outcome.report.summary.trim()}` : `${COULD_NOT} ${outcome.why}`;
 
-/** Whether an acknowledgement already says how the work ended, as Report outcome leaves it (`outcomeText`). Pure. */
-export const tellsOutcome = (text: string): boolean => text.startsWith(DONE_IN) || text.startsWith(COULD_NOT);
+/** Whether an acknowledgement already says how the work ended, as Report outcome leaves it (`outcomeText`, `PLAN_EDITED_WHILE_WORKING`). Pure. */
+export const tellsOutcome = (text: string): boolean => text.startsWith(DONE_IN) || text.startsWith(COULD_NOT) || text.trim() === PLAN_EDITED_WHILE_WORKING;
 
 /** The most characters of a failed run's error the acknowledgement shows. */
 export const MOST_ERROR_CHARACTERS = 300;
@@ -266,6 +293,8 @@ export interface StoppedWork {
   readonly maybeWorkProblems: Option.Option<string>;
   /** How often Work's runs fail before it gives up. */
   readonly tries: number;
+  /** Whether the conversation may show the readable part of the last error: only where the organization's members alone read it. */
+  readonly showsErrors: boolean;
 }
 
 /** Whether Check work wrote the note. */
@@ -285,9 +314,10 @@ const unexplained = (input: { readonly taskId: string; readonly times: string })
 /**
  * Why the approved work stopped, as Report outcome says it, from the task's newest note that tells: Check work sending the
  * report back, whose `workProblems` it says as before, or the platform's note that Work's runs failed as often as they may,
- * of which it says how often and the readable part of the last error. When it finds neither, it says Check work's
- * `workProblems` if the task has them. Otherwise, or when the last error has nothing readable, it says only how often
- * the work failed and which task has the details, and invents no reason. Pure.
+ * of which it says how often and the readable part of the last error, where the conversation may show errors
+ * (`showsErrors`). When it finds neither, it says Check work's `workProblems` if the task has them. Otherwise, when the
+ * last error has nothing readable, or where the conversation may show no error, it says only how often the work failed
+ * and which task has the details, and invents no reason. Pure.
  */
 export const whyWorkStopped = (input: StoppedWork): string => {
   const { taskId } = input;
@@ -298,6 +328,7 @@ export const whyWorkStopped = (input: StoppedWork): string => {
   const maybeGaveUp = Option.flatMap(maybeNewest, gaveUpOf);
   if (Option.isNone(maybeGaveUp)) return checkWorkSaid;
   const times = Option.getOrElse(Array.get(maybeGaveUp.value, 1), () => String(input.tries));
+  if (!input.showsErrors) return `the work failed ${times} times in a row; task ${taskId} of Comment answering has the details`;
   const maybeReadable = Option.flatMap(Array.get(maybeGaveUp.value, 2), readableError);
   if (Option.isNone(maybeReadable)) return unexplained({ taskId, times });
   return `the work failed ${times} times in a row; the last time: ${maybeReadable.value}`;

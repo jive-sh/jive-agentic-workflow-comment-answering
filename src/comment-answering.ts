@@ -1,4 +1,5 @@
 import type { ModelGroups } from "@jive-sh/workflow-platform";
+import { PULL_REQUEST_SOURCE } from "./sources/pull-request";
 import { commentTask } from "./task";
 
 const writer = { provider: "agentic", type: "generative-inference", permissions: ["generate"] } as const;
@@ -8,6 +9,8 @@ const resources = {
   writer3: writer,
   writer4: writer,
   styleJudge: { provider: "classifier", type: "classifier", permissions: ["classify"] },
+  /** The repository whose pull requests' conversations the agent answers: it reads them and who may push, and posts and reacts in them. */
+  [PULL_REQUEST_SOURCE]: { provider: "git-host", type: "repository", permissions: ["read", "comment"] },
 } as const;
 
 /** Only the ten-step definition requires these resources. The installer supplies each connector binding. */

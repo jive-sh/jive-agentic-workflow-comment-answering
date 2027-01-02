@@ -44,6 +44,7 @@
   },
   "dependencies": {
     "jive-resource-provider-classifier": "0.2.1",
+    "jive-resource-provider-git-host": "0.17.0",
     "workflow-platform-v1": "npm:@jive-sh/workflow-platform@1.18.1"
   }
 }

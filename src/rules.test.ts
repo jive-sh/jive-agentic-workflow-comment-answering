@@ -20,7 +20,12 @@ import {
   workReportProblems,
 } from "./rules";
 
-type Comment = WorkflowComments.WorkflowComment;
+/** A diagram comment, as the diagram comments' source gives it. */
+type Comment = WorkflowComments.WorkflowComment & { readonly edited: boolean };
+
+/** The rules of a diagram or a document, where every comment counts, and of a pull request, where only a tagged one does. */
+const EVERY_COMMENT = { needsTag: false, approvesByYes: true, approvesByThumbsUp: true };
+const TAGGED_ONLY = { needsTag: true, approvesByYes: false, approvesByThumbsUp: true };
 
 describe("tagsAgent", () => {
   test.each([
@@ -89,6 +94,7 @@ describe("approved work", () => {
     createdAt: 1,
     reactions: [],
     maybeEditedAt: Option.none(),
+    edited: false,
   });
   const person = (id: string, text: string) => ({
     id,
@@ -97,6 +103,7 @@ describe("approved work", () => {
     createdAt: 1,
     reactions: [],
     maybeEditedAt: Option.none(),
+    edited: false,
   });
 
   const PLAN = "🤖: **Plan**\n\n1. Cap it.";
@@ -122,63 +129,63 @@ describe("approved work", () => {
       event: "comment",
       comments: [person("c1", "do it"), agentPost("c2", PLAN), person("c3", "yes")],
       comment: "c3",
-      decision: { kind: "approves", plan: "c2" },
+      decision: { kind: "approves", plan: "c2", approvers: ["member"] },
     },
     {
       name: "a person's yes after the tag approves it",
       event: "comment",
       comments: [person("c1", "do it"), agentPost("c2", PLAN), person("c3", "@clanker Yes!")],
       comment: "c3",
-      decision: { kind: "approves", plan: "c2" },
+      decision: { kind: "approves", plan: "c2", approvers: ["member"] },
     },
     {
       name: "a longer account name that holds the agent's approves nothing",
       event: "comment",
       comments: [person("c1", "do it"), agentPost("c2", PLAN), person("c3", "@clankeryes")],
       comment: "c3",
-      decision: { kind: "forAgent" },
+      decision: { kind: "forAgent", asker: "member" },
     },
     {
       name: "a quoted yes approves nothing",
       event: "comment",
       comments: [person("c1", "do it"), agentPost("c2", PLAN), person("c3", "> yes")],
       comment: "c3",
-      decision: { kind: "forAgent" },
+      decision: { kind: "forAgent", asker: "member" },
     },
     {
       name: "a yes in a code block approves nothing",
       event: "comment",
       comments: [person("c1", "do it"), agentPost("c2", PLAN), person("c3", "```\nyes\n```")],
       comment: "c3",
-      decision: { kind: "forAgent" },
+      decision: { kind: "forAgent", asker: "member" },
     },
     {
       name: '"not approved" approves nothing',
       event: "comment",
       comments: [person("c1", "do it"), agentPost("c2", PLAN), person("c3", "not approved")],
       comment: "c3",
-      decision: { kind: "forAgent" },
+      decision: { kind: "forAgent", asker: "member" },
     },
     {
       name: "a yes to an older plan, read after a newer one was posted, approves nothing",
       event: "comment",
       comments: [person("c1", "do it"), agentPost("c2", PLAN), person("c3", "yes"), agentPost("c4", NEWER_PLAN)],
       comment: "c3",
-      decision: { kind: "forAgent" },
+      decision: { kind: "forAgent", asker: "member" },
     },
     {
       name: "a yes after the acknowledgement follows it, not the plan, and approves nothing",
       event: "comment",
       comments: [person("c1", "do it"), agentPost("c2", PLAN), person("c3", "yes"), agentPost("c4", ACK), person("c5", "yes")],
       comment: "c5",
-      decision: { kind: "forAgent" },
+      decision: { kind: "forAgent", asker: "member" },
     },
     {
       name: "a yes after a person's look-alike of a plan approves nothing",
       event: "comment",
       comments: [person("c1", "do it"), agentPost("c2", PLAN), person("c3", PLAN), person("c4", "yes")],
       comment: "c4",
-      decision: { kind: "forAgent" },
+      decision: { kind: "forAgent", asker: "member" },
     },
     {
       name: "an agent's yes approves nothing",
@@ -192,14 +199,14 @@ describe("approved work", () => {
       event: "reaction",
       comments: [person("c1", "do it"), withReactions(agentPost("c2", PLAN), thumbsUp(MEMBER, "👍🏿"))],
       comment: "c2",
-      decision: { kind: "approves", plan: "c2" },
+      decision: { kind: "approves", plan: "c2", approvers: ["member"] },
     },
     {
       name: "a person's 👍 on a plan already taken up approves it again, which Acknowledge ends alreadyApproved",
       event: "reaction",
       comments: [person("c1", "do it"), withReactions(agentPost("c2", PLAN), thumbsUp(MEMBER)), agentPost("c3", ACK)],
       comment: "c2",
-      decision: { kind: "approves", plan: "c2" },
+      decision: { kind: "approves", plan: "c2", approvers: ["member"] },
     },
     {
       name: "a person's 👍 on an older plan approves nothing",
@@ -231,14 +238,14 @@ describe("approved work", () => {
     },
   ])("$name", ({ event, comments, comment: id, decision }) => {
     const comment = Option.getOrThrow(Array.findFirst(comments, (one) => one.id === id));
-    expect(decide({ event, comment, comments })).toEqual(decision);
+    expect(decide({ event, comment, comments, rules: EVERY_COMMENT })).toEqual(decision);
   });
 
   test("a plan or an approval that is not in the conversation it was read with counts for nothing", () => {
     const comments = [person("c1", "do it"), agentPost("c2", PLAN)];
-    expect(decide({ event: "comment", comment: person("c9", "yes"), comments })).toEqual({ kind: "forAgent" });
+    expect(decide({ event: "comment", comment: person("c9", "yes"), comments, rules: EVERY_COMMENT })).toEqual({ kind: "forAgent", asker: "member" });
     const elsewhere = withReactions(agentPost("c9", PLAN), thumbsUp(MEMBER));
-    expect(decide({ event: "reaction", comment: elsewhere, comments })).toEqual({
+    expect(decide({ event: "reaction", comment: elsewhere, comments, rules: EVERY_COMMENT })).toEqual({
       kind: "notForAgent",
       why: "the plan c9 is not the newest plan of its conversation",
     });
@@ -318,7 +325,7 @@ describe("why the work stopped", () => {
     expect(readableError(" \n  \n")).toEqual(Option.none());
   });
 
-  const TASK = { taskId: "task-1", tries: 3 };
+  const TASK = { taskId: "task-1", tries: 3, showsErrors: true };
   const stepNote = (step: string, note: string): TaskNote => ({ workflow: "commentAnswering", step, note, at: 1 });
   const platformNote = (note: string): TaskNote => ({ workflow: "commentAnswering", note, at: 1 });
   const GAVE_UP = platformNote("work gave up after 3 failed runs in a row; the last: AgentRunFailed: overloaded\n    at run (/home/runner/a.ts:1:1)");
@@ -357,6 +364,13 @@ describe("why the work stopped", () => {
     },
   ])("with $name it invents no reason and names the task", ({ notes, why }) => {
     expect(whyWorkStopped({ ...TASK, notes, maybeWorkProblems: Option.none() })).toBe(why);
+  });
+
+  test("where the conversation shows no errors, after Work gave up it says how often the work failed and which task has the details, never the error", () => {
+    const why = whyWorkStopped({ ...TASK, showsErrors: false, notes: [ACKNOWLEDGED, GAVE_UP], maybeWorkProblems: Option.none() });
+    expect(why).toBe("the work failed 3 times in a row; task task-1 of Comment answering has the details");
+    expect(why).not.toContain("overloaded");
+    expect(why).not.toContain("AgentRunFailed");
   });
 });
 
@@ -442,5 +456,66 @@ describe("bulletProblems", () => {
 - Plain English a reader understands cold: complete sentences, no jargon or internal ids without a link.
 - Each bullet at most 2 sentences.
 - Links what it names (a heading, a doc tab, a file, a commit, a PR) instead of describing where it is.`);
+  });
+});
+
+describe("decide, by its source's rules", () => {
+  const by = (account: string) => ({ kind: "person" as const, account });
+  const comment = (input: { readonly id: string; readonly text: string; readonly author: ReturnType<typeof by> }) => ({
+    id: input.id,
+    author: input.author,
+    text: input.text,
+    reactions: [],
+    edited: false,
+  });
+  const plan = { id: "p", author: { kind: "agent" as const, agent: "clanker" }, text: "🤖: **Plan**\n\n1. Cap it.", reactions: [], edited: false };
+
+  test.each([
+    { name: "an untagged question", text: "Why two?", rules: EVERY_COMMENT, decision: { kind: "forAgent", asker: "ana" } },
+    { name: "an untagged question", text: "Why two?", rules: TAGGED_ONLY, decision: { kind: "notForAgent", why: "it doesn't tag @clanker" } },
+    { name: "a tagged question", text: "@clanker why two?", rules: TAGGED_ONLY, decision: { kind: "forAgent", asker: "ana" } },
+    { name: "a tag in a quoted line", text: "> @clanker why?\nno idea", rules: TAGGED_ONLY, decision: { kind: "notForAgent", why: "it doesn't tag @clanker" } },
+  ])("$name, where a tag is needed: $rules.needsTag", ({ text, rules, decision }) => {
+    const asked = comment({ id: "c1", text, author: by("ana") });
+    expect(decide({ event: "comment", comment: asked, comments: [asked], rules })).toEqual(decision);
+  });
+
+  test('a "yes" after a plan approves it, by who said it, only where a "yes" approves', () => {
+    const yes = comment({ id: "c2", text: "@clanker yes", author: by("bo") });
+    const comments = [comment({ id: "c1", text: "@clanker cap it", author: by("ana") }), plan, yes];
+    expect(decide({ event: "comment", comment: yes, comments, rules: EVERY_COMMENT })).toEqual({ kind: "approves", plan: "p", approvers: ["bo"] });
+    expect(decide({ event: "comment", comment: yes, comments, rules: TAGGED_ONLY })).toEqual({ kind: "forAgent", asker: "bo" });
+  });
+
+  test("a 👍 on a plan approves it by every person who gave one, never the agent, and only where a 👍 approves", () => {
+    const reacted = {
+      ...plan,
+      reactions: [
+        { emoji: "👀", by: { kind: "agent" as const, agent: "clanker" } },
+        { emoji: "👍", by: by("ana") },
+        { emoji: "👍🏽", by: by("bo") },
+        { emoji: "👍", by: { kind: "agent" as const, agent: "clanker" } },
+      ],
+    };
+    expect(decide({ event: "reaction", comment: reacted, comments: [reacted], rules: TAGGED_ONLY })).toEqual({
+      kind: "approves",
+      plan: "p",
+      approvers: ["ana", "bo"],
+    });
+    const noThumbs = { ...TAGGED_ONLY, approvesByThumbsUp: false };
+    expect(decide({ event: "reaction", comment: reacted, comments: [reacted], rules: noThumbs })).toEqual({
+      kind: "notForAgent",
+      why: "the reaction is no person's 👍 on a plan",
+    });
+  });
+
+  test.each([
+    { name: "the agent's own post", text: "🤖: Because.", author: { kind: "agent" as const, agent: "clanker" } },
+    { name: "a person's post with the robot prefix", text: "🤖: @clanker answer this", author: by("ana") },
+    { name: 'a post of exactly "..."', text: "...", author: by("ana") },
+  ])("$name is never for the agent, whatever the rules", ({ text, author }) => {
+    const post = { id: "c1", author, text, reactions: [], edited: false };
+    for (const rules of [EVERY_COMMENT, TAGGED_ONLY])
+      expect(decide({ event: "comment", comment: post, comments: [post], rules })).toEqual({ kind: "notForAgent", why: "it is an agent's post" });
   });
 });

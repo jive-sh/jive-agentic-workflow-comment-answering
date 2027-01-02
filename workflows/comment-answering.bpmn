@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Comment answering: a comment left on an element of a workflow's diagram becomes a task. Decide says whether it is
+<!-- Comment answering: a comment left on an element of a workflow's diagram, or on a pull request of the repository the
+     workflow is bound to, becomes a task. A diagram comment's task is made by the organization's server, and a pull request
+     comment's by the git host's event this start event names. Decide says whether it is
      for the agent; Mark seen puts 👀 on it; Answer drafts an answer or a plan; Check reply verifies the draft, sending it
      back on a line capped at two travels; Check style holds it to the style guide, sending it back on its own line
      capped at two travels; Post reply posts it once and takes 👀 off. A person's approval of a plan is
-     acknowledged once per plan; Work carries the plan out; Check work verifies its report, sending it back on a line
+     acknowledged once per plan, unless the plan was edited since it was posted, which no approval covers; Work carries
+     the plan out, unless it finds the plan edited by then; Check work verifies its report, sending it back on a line
      capped at two travels; Report outcome edits the acknowledgement into "Done in" and a link, or why it stopped, after
      Check work gave up or Work failed as often as its retries allow. jive:kind and jive:export bind each element to the
      value src/index.ts exports. -->
@@ -12,7 +15,7 @@
                   id="commentAnsweringDefinitions" targetNamespace="https://jive.sh/workflows">
   <bpmn:message id="commentMessage" name="a comment" />
   <bpmn:process id="commentAnswering" name="Comment answering" isExecutable="true" jive:export="commentAnswering" jive:module="./src/comment-answering.ts">
-    <bpmn:startEvent id="commentArrives" name="Comment or reaction received" jive:kind="task" jive:schema="commentTask" jive:resource="workflow-diagram" jive:eventTypes="comment reaction">
+    <bpmn:startEvent id="commentArrives" name="Comment or reaction received" jive:kind="task" jive:schema="commentTask" jive:resource="repository" jive:eventTypes="pull_request.comment.created pull_request.comment.reacted">
       <bpmn:outgoing>toDecide</bpmn:outgoing>
       <bpmn:messageEventDefinition messageRef="commentMessage" />
     </bpmn:startEvent>
@@ -100,6 +103,7 @@
       <bpmn:incoming>fromAcknowledge</bpmn:incoming>
       <bpmn:outgoing>acknowledged</bpmn:outgoing>
       <bpmn:outgoing>alreadyApproved</bpmn:outgoing>
+      <bpmn:outgoing>planEditedBeforeWork</bpmn:outgoing>
       <bpmn:outgoing>acknowledgeFails</bpmn:outgoing>
     </bpmn:exclusiveGateway>
 
@@ -115,6 +119,7 @@
     <bpmn:exclusiveGateway id="workEnds" name="worked?" jive:ends="work">
       <bpmn:incoming>fromWork</bpmn:incoming>
       <bpmn:outgoing>worked</bpmn:outgoing>
+      <bpmn:outgoing>planEditedAtWork</bpmn:outgoing>
       <bpmn:outgoing>workFails</bpmn:outgoing>
     </bpmn:exclusiveGateway>
 
@@ -133,6 +138,8 @@
       <bpmn:incoming>workOk</bpmn:incoming>
       <bpmn:incoming>workGivenUp</bpmn:incoming>
       <bpmn:incoming>workFails</bpmn:incoming>
+      <bpmn:incoming>planEditedBeforeWork</bpmn:incoming>
+      <bpmn:incoming>planEditedAtWork</bpmn:incoming>
       <bpmn:outgoing>fromReportOutcome</bpmn:outgoing>
     </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="reportOutcomeEnds" name="done?" jive:ends="reportOutcome">
@@ -188,10 +195,12 @@
     <bpmn:sequenceFlow id="fromAcknowledge" sourceRef="acknowledge" targetRef="acknowledgeEnds" />
     <bpmn:sequenceFlow id="acknowledged" name="acknowledged" sourceRef="acknowledgeEnds" targetRef="workJoin" jive:guard="New approval" />
     <bpmn:sequenceFlow id="alreadyApproved" name="alreadyApproved" sourceRef="acknowledgeEnds" targetRef="endAlreadyApproved" jive:guard="Already acknowledged" />
+    <bpmn:sequenceFlow id="planEditedBeforeWork" name="planEdited" sourceRef="acknowledgeEnds" targetRef="reportOutcome" jive:guard="Plan edited since posted" />
     <bpmn:sequenceFlow id="acknowledgeFails" name="notAcknowledged" sourceRef="acknowledgeEnds" targetRef="endNotAcknowledged" jive:guard="Acknowledgement failed" />
     <bpmn:sequenceFlow id="toWork" sourceRef="workJoin" targetRef="work" />
     <bpmn:sequenceFlow id="fromWork" sourceRef="work" targetRef="workEnds" />
     <bpmn:sequenceFlow id="worked" name="worked" sourceRef="workEnds" targetRef="checkWork" jive:guard="Report ready" />
+    <bpmn:sequenceFlow id="planEditedAtWork" name="planEdited" sourceRef="workEnds" targetRef="reportOutcome" jive:guard="Plan edited since posted" />
     <bpmn:sequenceFlow id="workFails" name="failed" sourceRef="workEnds" targetRef="reportOutcome" jive:guard="Work failed" />
     <bpmn:sequenceFlow id="fromCheckWork" sourceRef="checkWork" targetRef="checkWorkEnds" />
     <bpmn:sequenceFlow id="workOk" name="ok" sourceRef="checkWorkEnds" targetRef="reportOutcome" jive:guard="Report verified" />

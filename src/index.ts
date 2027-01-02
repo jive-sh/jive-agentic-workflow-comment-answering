@@ -11,3 +11,5 @@ export { acknowledge } from "./steps/acknowledge";
 export { work } from "./steps/work";
 export { checkWork } from "./steps/check-work";
 export { reportOutcome } from "./steps/report-outcome";
+export { PULL_REQUEST_EVENT, pullRequestCommentFields } from "./sources/pull-request-events";
+export { PULL_REQUEST_SOURCE } from "./sources/pull-request";

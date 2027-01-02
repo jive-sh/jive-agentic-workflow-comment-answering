@@ -16,8 +16,12 @@ const emptyUntilSet = <S extends Schema.Constraint>(schema: S) =>
  */
 export const commentTask = TaskSchema.makeWithFiles({
   fields: Schema.Struct({
-    /** Where the comment was left: today only on an element of a workflow's diagram in the Jive app. */
-    source: Schema.Literal("workflow-diagram"),
+    /**
+     * Where the comment was left: the name of the resource its start event names, `workflow-diagram` for an element of a
+     * workflow's diagram in the Jive app, or a resource the workflow declares, such as `repository` for a repository's pull
+     * requests. `src/sources/index.ts` says which sources there are.
+     */
+    source: Schema.String,
     /** The comment's id in its source. */
     comment: Schema.String,
     /** What made the task: a new comment, or a person's reaction to one. */
@@ -30,8 +34,11 @@ export const commentTask = TaskSchema.makeWithFiles({
     plan: emptyUntilSet(Schema.String),
     /** The acknowledgement Acknowledge posted for that plan, which Report outcome edits. */
     acknowledgement: emptyUntilSet(Schema.String),
-    /** Whether Check work passed the agent's report of the work, or gave up on it. */
-    workResult: emptyUntilSet(Schema.Literals(["done", "failed"])),
+    /**
+     * How the work ended: Check work passed the agent's report of it, or gave up on it, or Work found the plan edited
+     * since it was posted, before its first pass or between two.
+     */
+    workResult: emptyUntilSet(Schema.Literals(["done", "failed", "planEdited", "planEditedWhileWorking"])),
     /** Why Check work last sent the report back, which Report outcome says when the work stopped. */
     workProblems: emptyUntilSet(Schema.String),
   }),

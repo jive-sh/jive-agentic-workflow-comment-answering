@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { Cause, Effect, Exit, Option, Schema } from "effect";
 import { commentAnswering } from "./generated/workflows";
 import { STYLE_JUDGE } from "./steps/shared";
-import { FakeComments, KeyClaims, MemoryFiles, runStep, ScriptedAgent, ScriptedJev } from "./testing/harness";
+import { FakeComments, FakePullRequests, KeyClaims, MemoryFiles, runStep, ScriptedAgent, ScriptedJev } from "./testing/harness";
 
 const PERSON = { kind: "person", account: "member" } as const;
 const CLANKER = { kind: "agent", agent: "clanker", workflow: "commentAnswering", run: "r" } as const;
@@ -51,7 +51,7 @@ const runStored = async ({ step, comments, fields, files, agent }: Stored) => {
   return Effect.runPromiseExit(
     runStep({
       workflow: commentAnswering,
-      organization: { comments, agent, jev: new ScriptedJev(), files: store, otherTasks: () => [], claims: new KeyClaims() },
+      organization: { comments, agent, jev: new ScriptedJev(), files: store, gitHost: new FakePullRequests(), otherTasks: () => [], claims: new KeyClaims() },
       taskId: "task-1",
       step,
       task: { fields: decodeFields(fields), files: stored, notes: [] },

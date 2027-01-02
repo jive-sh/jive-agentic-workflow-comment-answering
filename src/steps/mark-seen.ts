@@ -1,9 +1,9 @@
 import { Option } from "effect";
-import { WorkflowComments, Workflow } from "@jive-sh/workflow-platform";
-import { AGENT, SEEN } from "../rules";
+import { Workflow } from "@jive-sh/workflow-platform";
+import { commentSourceOf, SOURCE_EFFECTS, SOURCE_RESOURCES, SOURCE_SERVICES } from "../sources";
 import { RETRIES, step } from "./shared";
 
-/** MARK SEEN: puts the agent's 👀 on the comment, which Post reply takes off once the reply is posted. */
+/** MARK SEEN: shows on the comment that the agent took it (👀 where the source has reactions), which Post reply takes off once the reply is posted. */
 export const markSeen = step.code({
   ...Workflow.STEP_DEFAULTS,
   maybeActivity: Option.some({
@@ -11,14 +11,14 @@ export const markSeen = step.code({
     title: "Mark seen",
     description: "React to the comment while the reply is in progress.",
     maybeQuestion: Option.some("Was the reaction saved?"),
-    effects: [{ op: "action", resource: "workflow-diagram", name: "react" }],
+    effects: [...SOURCE_EFFECTS.markSeen],
   }),
   endStates: ["seen", "failed"],
-  access: { ...Workflow.NO_ACCESS, services: [WorkflowComments.WorkflowComments] },
+  access: { ...Workflow.NO_ACCESS, services: [...SOURCE_SERVICES], resources: [...SOURCE_RESOURCES] },
   maybeRetries: Option.some(RETRIES),
   run: function* (task) {
-    const comments = yield* WorkflowComments.WorkflowComments;
-    yield* comments.react({ comment: task.fields.comment, agent: AGENT, emoji: SEEN, on: true });
+    const source = yield* commentSourceOf(task);
+    yield* source.markSeen({ comment: task.fields.comment, on: true });
     return Workflow.outcome("seen");
   },
 });

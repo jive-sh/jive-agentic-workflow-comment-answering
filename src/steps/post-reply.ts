@@ -1,11 +1,12 @@
-import { FileStore, WorkflowComments, Workflow } from "@jive-sh/workflow-platform";
+import { FileStore, Workflow } from "@jive-sh/workflow-platform";
 import { Effect, Option, pipe } from "effect";
-import { AGENT, replyKey, replyText, SEEN } from "../rules";
+import { replyKey, replyText } from "../rules";
+import { commentSourceOf, SOURCE_EFFECTS, SOURCE_RESOURCES, SOURCE_SERVICES } from "../sources";
 import { DRAFT_FILE, draftOf, RETRIES, readTaskFile, step } from "./shared";
 
 /**
  * POST REPLY: posts the checked draft in the comment's conversation once, under the comment's reply key, so a run tried
- * again posts nothing more; then takes the agent's 👀 off the comment. The only writer of the agent's reply.
+ * again posts nothing more; then takes the agent's seen mark off the comment. The only writer of the agent's reply.
  */
 export const postReply = step.code({
   ...Workflow.STEP_DEFAULTS,
@@ -14,21 +15,17 @@ export const postReply = step.code({
     title: "Post the reply",
     description: "Post the answer or plan once and remove the seen reaction.",
     maybeQuestion: Option.some("What was posted?"),
-    effects: [
-      { op: "action", resource: "workflow-diagram", name: "get" },
-      { op: "action", resource: "workflow-diagram", name: "reply" },
-      { op: "action", resource: "workflow-diagram", name: "react" },
-    ],
+    effects: [...SOURCE_EFFECTS.read, ...SOURCE_EFFECTS.reply, ...SOURCE_EFFECTS.markSeen],
   }),
   endStates: ["answered", "planned", "failed"],
-  access: { ...Workflow.NO_ACCESS, services: [WorkflowComments.WorkflowComments, FileStore.FileStore] },
+  access: { ...Workflow.NO_ACCESS, services: [...SOURCE_SERVICES, FileStore.FileStore], resources: [...SOURCE_RESOURCES] },
   maybeRetries: Option.some(RETRIES),
   run: function* (task) {
-    const comments = yield* WorkflowComments.WorkflowComments;
+    const source = yield* commentSourceOf(task);
     const draft = yield* draftOf(yield* readTaskFile({ files: task.files, name: DRAFT_FILE }));
-    const read = yield* comments.get({ comment: task.fields.comment });
-    const posted = yield* comments.reply({ conversation: read.conversation, agent: AGENT, text: replyText(draft), key: replyKey(task.fields.comment) });
-    yield* comments.react({ comment: task.fields.comment, agent: AGENT, emoji: SEEN, on: false });
+    const read = yield* source.read({ comment: task.fields.comment });
+    const posted = yield* source.reply({ conversation: read.conversation, text: replyText(draft), key: replyKey(task.fields.comment) });
+    yield* source.markSeen({ comment: task.fields.comment, on: false });
     yield* Effect.logInfo(`posted ${posted.comment}${posted.created ? "" : ", which was already there"}`);
     return pipe(
       Workflow.outcome(draft.kind === "plan" ? "planned" : "answered"),
