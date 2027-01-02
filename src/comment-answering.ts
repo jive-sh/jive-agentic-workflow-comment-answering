@@ -31,7 +31,7 @@ const modelGroups = {
 
 export const commentAnswering = {
   task: commentTask,
-  endStates: ["answered", "planned", "ignored", "done", "workStopped", "alreadyApproved", "unanswered", "failed"],
+  endStates: ["answered", "planned", "ignored", "done", "workStopped", "alreadyApproved", "notAcknowledged", "unanswered", "failed"],
   budgets: { agents: 1, cpu: 1 },
   resources,
   modelGroups,

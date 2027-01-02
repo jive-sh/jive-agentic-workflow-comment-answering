@@ -145,6 +145,7 @@
     <bpmn:endEvent id="endDone" name="done" jive:end="done"><bpmn:incoming>done</bpmn:incoming></bpmn:endEvent>
     <bpmn:endEvent id="endWorkStopped" name="work stopped" jive:end="workStopped"><bpmn:incoming>stopped</bpmn:incoming></bpmn:endEvent>
     <bpmn:endEvent id="endAlreadyApproved" name="already approved" jive:end="alreadyApproved"><bpmn:incoming>alreadyApproved</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="endNotAcknowledged" name="not acknowledged" jive:end="notAcknowledged"><bpmn:incoming>acknowledgeFails</bpmn:incoming></bpmn:endEvent>
     <bpmn:endEvent id="endUnanswered" name="unanswered" jive:end="unanswered">
       <bpmn:incoming>givenUp</bpmn:incoming>
       <bpmn:incoming>styleGivenUp</bpmn:incoming>
@@ -155,7 +156,6 @@
       <bpmn:incoming>answerFails</bpmn:incoming>
       <bpmn:incoming>checkStyleFails</bpmn:incoming>
       <bpmn:incoming>postReplyFails</bpmn:incoming>
-      <bpmn:incoming>acknowledgeFails</bpmn:incoming>
       <bpmn:incoming>reportOutcomeFails</bpmn:incoming>
     </bpmn:endEvent>
 
@@ -188,7 +188,7 @@
     <bpmn:sequenceFlow id="fromAcknowledge" sourceRef="acknowledge" targetRef="acknowledgeEnds" />
     <bpmn:sequenceFlow id="acknowledged" name="acknowledged" sourceRef="acknowledgeEnds" targetRef="workJoin" jive:guard="New approval" />
     <bpmn:sequenceFlow id="alreadyApproved" name="alreadyApproved" sourceRef="acknowledgeEnds" targetRef="endAlreadyApproved" jive:guard="Already acknowledged" />
-    <bpmn:sequenceFlow id="acknowledgeFails" name="failed" sourceRef="acknowledgeEnds" targetRef="endFailed" jive:guard="Acknowledgement failed" />
+    <bpmn:sequenceFlow id="acknowledgeFails" name="notAcknowledged" sourceRef="acknowledgeEnds" targetRef="endNotAcknowledged" jive:guard="Acknowledgement failed" />
     <bpmn:sequenceFlow id="toWork" sourceRef="workJoin" targetRef="work" />
     <bpmn:sequenceFlow id="fromWork" sourceRef="work" targetRef="workEnds" />
     <bpmn:sequenceFlow id="worked" name="worked" sourceRef="workEnds" targetRef="checkWork" jive:guard="Report ready" />

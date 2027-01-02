@@ -11,7 +11,8 @@ The organization lists the workflow's name from `jive-agentic-workflow-comment-a
 imports nothing, in its `installed.ts`, which its `convex.config.ts` installs the workflow's component by. It imports the
 definition from `jive-agentic-workflow-comment-answering/workflows` in its `installedWorkflows.ts`.
 
-It runs on `@jive-sh/workflow-platform` 7.3.0 and later, and 8 (`^7.3.0 || ^8.0.0`); CI tests it on 7.3.0 and 8.6.0.
+It runs on `@jive-sh/workflow-platform` 8.8.0 and later in 8 (`^8.8.0`), since Acknowledge claims the plan's key
+(`Tasks.claimKey`, 8.8.0); CI tests it on 8.8.0. An organization still on 7.3.0 keeps the version on npm it has, 0.9.4.
 
 ## Upgrading to 0.9.0
 
@@ -30,7 +31,13 @@ The existing organization installs the nine-step definition. A verified draft go
 It uses the original 0.4.0 worker, prompts, grants, retry limits and package identity, except that Decide, Acknowledge
 and Check work run today's code on its tasks: the approval rule below, one acknowledgement per plan when approvals
 overlap, and a link with a host. Its graph and stored tasks are unchanged, so when Work fails three times its task still
-ends at `failed` and the acknowledgement keeps saying "working on it". It has no model groups or classifier calls. The current diagram supplies the display text and identifies comments and reactions as inputs.
+ends at `failed` and the acknowledgement keeps saying "working on it". Its Acknowledge keeps 0.4.0's grants, which read
+this workflow's tasks and write none, and the platform refuses a claim of a key to such a step, so it alone still finds
+other approvals by searching for them (`src/steps/acknowledge-by-search.ts`): the task whose post made the
+acknowledgement takes the plan up; one that finds it posted and recorded by another task ends `alreadyApproved`; one
+that finds another approval still in or in front of Acknowledge fails and is tried again a minute later. In the rare
+case that a run whose report was lost overlaps another approval of the same plan, both can use up their tries and end
+`failed`, leaving "working on it": refusing is safer than doing the work twice. It has no model groups or classifier calls. The current diagram supplies the display text and identifies comments and reactions as inputs.
 
 ```ts
 import { withoutStyleJudge } from "jive-agentic-workflow-comment-answering"
@@ -105,6 +112,8 @@ sequenceDiagram
     P->>O: reply "yes", or 👍 on the plan
     O->>W: createTask({ comment, event: "comment" | "reaction" })
     K->>W: take Decide: approves, records the plan
+    K->>O: claimKey(run, "ack:<plan>")
+    O->>W: claimKey: held, or held by the task that claimed it first, same transaction
     K->>O: commentReply(run, conversation, "🤖: Plan is approved, working on it...", key "ack:<plan>")
     O-->>P: the acknowledgement
     K->>W: complete Acknowledge: acknowledged
@@ -132,13 +141,13 @@ sequenceDiagram
 | Check reply | code | The verifier: one JSON answer or plan, not empty, at most 7,980 characters, not starting with 🤖 or the plan heading, never tagging `@clanker`. Sends the draft back with why on `again`, a line the diagram caps at 2 travels (`jive:limit`), so the third failed draft ends `givenUp` | `ok`, `again`, `givenUp` (end `unanswered`) |
 | Check style | decision | Checks sentence counts in code and asks Jev whether each part is needed, reads plainly and links what it names, and whether the whole reply could be shorter (`src/style-questions.ts`). Returns a reason per failure. The third failed draft ends `givenUp`. | `ok`, `again`, `givenUp` (end `unanswered`) |
 | Post reply | code | Posts `🤖: <answer>` or `🤖: **Plan**` and the plan once, under the key `reply:<comment>`, then takes 👀 off | `answered`, `planned` |
-| Acknowledge | code | Posts "🤖: Plan is approved, working on it..." once per plan, under the key `ack:<plan>`; the task whose post made it takes the plan up. When it is already there and another task of this workflow recorded it, that task took the plan up. When another approval of the plan is still in or in front of Acknowledge, the run fails and is tried again a minute later, once that task has recorded what it did. With neither, the post is this task's own, from a run whose report was lost. In the rare case that such a run overlaps another approval of the same plan, both can use up their tries and end `failed`, leaving "working on it": refusing is safer than doing the work twice | `acknowledged`, `alreadyApproved` |
+| Acknowledge | code | Claims the plan's key `ack:<plan>` for its task (`Tasks.claimKey`), which the platform gives to the first approval that asks, in one transaction. The task that holds it posts "🤖: Plan is approved, working on it..." once, under the same key, and takes the plan up; a run of it tried again, after its report was lost, still holds the key and goes on. Every other approval posts nothing: while the holder is still in Acknowledge, or waits in front of it, the run fails and is tried again a minute later, since the holder may still fail without having said so; once the holder has moved on, it ends `alreadyApproved`. When Acknowledge's runs fail three times, the task ends `notAcknowledged`, which only Acknowledge reaches, so the work never started; the person approves the plan again, and that approval takes the key over, finds the acknowledgement if one was posted, and carries the plan out. A holder that ended anywhere else keeps the key, `failed` included, which Report outcome also reaches after Work: a plan is never carried out twice. An acknowledgement that was there before the claim and already says "Done in" or "I couldn't carry out the plan" was left by work done before the plan had a claim, under an earlier version or before the tasks were imported, so the approval ends `alreadyApproved` and runs nothing; one that still says "working on it" goes on. A plan still being worked on at the moment an organization switches definitions or imports its tasks can be taken up again, so switch or import when none is open | `acknowledged`, `alreadyApproved`, `notAcknowledged` |
 | Work | agent | Carries out exactly the approved plan in its working folder and reports what it did and a link where a person sees it, into `work.json`. When its runs fail three times, the task goes on to Report outcome | `worked`, `failed` (to Report outcome) |
 | Check work | code | The verifier of the report: one JSON object, a summary that isn't empty or too long and doesn't tag `@clanker`, and one https link with a host of at least two names (such as `github.com`) and no account in it. Sends it back with why on `again`, capped at 2 travels, so the third failed report ends `givenUp` | `ok`, `again`, `givenUp` |
 | Report outcome | code | Edits the acknowledgement into "🤖: Done in <link>" and what was done, or into "🤖: I couldn't carry out the plan:" and why: after Check work's `givenUp`, its reasons; after Work failed three times, "the work failed 3 times in a row; the last time:" and the first line of the last error, with local paths, secrets and the tag taken out, cut to 300 characters. With no such error stored, it says the work failed and names the task, and gives no reason. Run again, it edits the same post with the same words | `done`, `stopped` (end `workStopped`) |
 
 All steps except Check reply and Check work allow three attempts a minute apart when a run fails, then end at
-`failed`, except Work, whose third failed run goes on to Report outcome. The revision loops have separate limits. The BPMN start event names the input queue. Each outcome's
+`failed`, except Work, whose third failed run goes on to Report outcome, and Acknowledge, which ends `notAcknowledged`. The revision loops have separate limits. The BPMN start event names the input queue. Each outcome's
 `name` is its stable ID and its `jive:guard` names the outgoing queue, including when two outcomes converge.
 
 ## The rules for replies, from skill-sync's comment watch
@@ -171,6 +180,7 @@ All steps except Check reply and Check work allow three attempts a minute apart 
 | `posted` | Post reply |
 | `plan` | Decide |
 | The acknowledgement post and `acknowledgement` | Acknowledge posts it; Report outcome is the only one that edits it |
+| The claim of a plan's key `ack:<plan>` | Acknowledge, through the platform (`Tasks.claimKey`), which keeps it while the task exists |
 | The work report (`work.json`) | Work |
 | `workResult`, `workProblems` | Check work |
 
@@ -192,7 +202,7 @@ All steps except Check reply and Check work allow three attempts a minute apart 
 organization has. `src/original-steps.ts` hands those steps to a worker of today: the same code, end states, grants and
 retries, with the services the worker gives under the names 0.4.0 calls them by. A worker refuses them without it.
 Decide, Acknowledge and Check work keep 0.4.0's end states, grants and retries but run today's code on 0.4.0's tasks,
-whose fields both versions store alike, null while empty. A task
+whose fields both versions store alike, null while empty; Acknowledge's is the search above, not the claim. A task
 that Acknowledge finds in a manual-entry queue, where a task moved to a step by hand waits (platform 7.3.0), reaches it
 as on the line `manual:<step>`, since version 1 has no such place.
 `src/without-style-judge.test.ts` runs all nine under that worker.

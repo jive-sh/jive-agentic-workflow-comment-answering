@@ -28,6 +28,8 @@ type StoredComment = Comment & { readonly conversation: string; readonly maybeKe
 export class FakeComments implements WorkflowComments.IWorkflowComments {
   readonly comments: Array<StoredComment> = [];
   readonly writes: Array<string> = [];
+  /** The writes the server fails now, as one that can't be reached: each fails with `WorkflowCommentsCallFailed`. */
+  readonly refusing = new Set<"reply" | "edit">();
   private next = 1;
 
   constructor(
@@ -100,7 +102,13 @@ export class FakeComments implements WorkflowComments.IWorkflowComments {
     });
   }
 
-  *reply(input: { readonly conversation: string; readonly agent: string; readonly text: string; readonly key: string }) {
+  *reply(input: {
+    readonly conversation: string;
+    readonly agent: string;
+    readonly text: string;
+    readonly key: string;
+  }): Effect.fn.Return<{ readonly comment: string; readonly created: boolean }, WorkflowComments.WorkflowCommentsCallFailed> {
+    if (this.refusing.has("reply")) return yield* Effect.fail(new WorkflowComments.WorkflowCommentsCallFailed({ call: "reply", cause: "unreachable" }));
     const maybeBefore = Array.findFirst(this.comments, (one) => one.conversation === input.conversation && Option.contains(one.maybeKey, input.key));
     if (Option.isSome(maybeBefore)) return { comment: maybeBefore.value.id, created: false };
     const author = { kind: "agent", agent: input.agent, workflow: "commentAnswering", run: "run" } as const;
@@ -110,6 +118,7 @@ export class FakeComments implements WorkflowComments.IWorkflowComments {
   }
 
   *edit(input: { readonly comment: string; readonly text: string }): Effect.fn.Return<void, WorkflowComments.WorkflowCommentsCallFailed> {
+    if (this.refusing.has("edit")) return yield* Effect.fail(new WorkflowComments.WorkflowCommentsCallFailed({ call: "edit", cause: "unreachable" }));
     const comment = this.find(input.comment);
     if (comment.author.kind !== "agent") return yield* Effect.fail(new WorkflowComments.WorkflowCommentsCallFailed({ call: "edit", cause: "not the agent's" }));
     this.writes.push(`edit ${input.comment}`);
@@ -203,6 +212,46 @@ export class MemoryFiles implements FileStore.IFileStore {
   }
 }
 
+/**
+ * The keys a workflow's tasks hold, as the platform's component keeps them (`Tasks.claimKey`, 8.8.0): one task per key,
+ * which the runs of several tasks share as they share the organization's server.
+ */
+export class KeyClaims {
+  /** The task that holds each key. */
+  readonly holders = new Map<string, string>();
+
+  /**
+   * A claim of `key` for `taskId`, answered as the component answers it. The task holds the key when it held it already,
+   * when no task does, or when the task that does ended at one of `takeOverFrom` or is none of `others`, where every
+   * other task of the workflow is as `Tasks.find` reads it. Otherwise that task holds it, and is told with where it is.
+   * A name in `takeOverFrom` that is no end state of the workflow is refused, and so is a task's key past
+   * `Tasks.MOST_CLAIMS_PER_TASK`.
+   */
+  *claim(input: {
+    readonly graph: WorkflowGraph;
+    readonly taskId: string;
+    readonly key: string;
+    readonly takeOverFrom: ReadonlyArray<string>;
+    readonly others: ReadonlyArray<Tasks.FoundTask>;
+  }): Effect.fn.Return<Tasks.KeyClaim, Tasks.TasksCallFailed> {
+    const { taskId, key } = input;
+    const notEnds = input.takeOverFrom.filter((end) => !input.graph.endStates.includes(end));
+    if (notEnds.length > 0) return yield* Effect.fail(new Tasks.TasksCallFailed({ cause: `NotAnEndState: ${notEnds.join(", ")}` }));
+    const maybeHolder = Option.fromUndefinedOr(this.holders.get(key));
+    if (Option.contains(maybeHolder, taskId)) return { kind: "held" };
+    const held = [...this.holders.values()].filter((holder) => holder === taskId);
+    if (held.length >= Tasks.MOST_CLAIMS_PER_TASK) return yield* Effect.fail(new Tasks.TasksCallFailed({ cause: "TooManyClaims" }));
+    const maybeKeeping = pipe(
+      maybeHolder,
+      Option.flatMap((holder) => Array.findFirst(input.others, (other) => other.taskId === holder)),
+      Option.filter(({ at }) => !("end" in at && input.takeOverFrom.includes(at.end))),
+    );
+    if (Option.isSome(maybeKeeping)) return { kind: "heldByOther", taskId: maybeKeeping.value.taskId, at: maybeKeeping.value.at };
+    this.holders.set(key, taskId);
+    return { kind: "held" };
+  }
+}
+
 /** What the organization gives the steps of one workflow. */
 interface Organization {
   readonly comments: FakeComments;
@@ -212,6 +261,8 @@ interface Organization {
   readonly files: MemoryFiles;
   /** The workflow's other tasks, as `Tasks.find` reads them: each matched by every field its `where` names. */
   readonly otherTasks: () => ReadonlyArray<Tasks.FoundTask>;
+  /** The keys the workflow's tasks hold (`Tasks.claimKey`), where a holder is found among `otherTasks`. */
+  readonly claims: KeyClaims;
 }
 type Services = WorkflowComments.WorkflowComments | AgentRunner.AgentRunner | FileStore.FileStore | Resources.Resources | Tasks.Tasks;
 
@@ -233,7 +284,8 @@ const isAt = (input: { readonly graph: WorkflowGraph; readonly place: Tasks.Task
   return "line" in place && place.line === at.line;
 };
 
-const servicesOf = (organization: Organization, graph: WorkflowGraph) =>
+/** The services a run of the task `taskId` is given. */
+const servicesOf = ({ organization, graph, taskId }: { readonly organization: Organization; readonly graph: WorkflowGraph; readonly taskId: string }) =>
   Layer.mergeAll(
     Layer.succeed(WorkflowComments.WorkflowComments, organization.comments),
     Layer.succeed(AgentRunner.AgentRunner, organization.agent),
@@ -248,6 +300,9 @@ const servicesOf = (organization: Organization, graph: WorkflowGraph) =>
           return isThere && Object.entries(where).every(([key, value]) => Option.contains(Record.get(fields, key), value));
         };
         return organization.otherTasks().filter(isFound).slice(0, query.limit);
+      },
+      *claimKey(input) {
+        return yield* organization.claims.claim({ ...input, graph, taskId, others: organization.otherTasks() });
       },
     }),
   );
@@ -274,6 +329,7 @@ export const runStep = <Fields extends object>(input: {
   readonly workflow: RunnableWorkflow<Fields>;
   readonly organization: Organization;
   readonly step: string;
+  readonly taskId: string;
   readonly task: StoredTask;
   readonly maybeModelChoice: Option.Option<SelectedModel>;
 }) =>
@@ -285,7 +341,7 @@ export const runStep = <Fields extends object>(input: {
       const fields = yield* Schema.decodeUnknownEffect(schema)(task.fields);
       const outcome = yield* Effect.gen(() =>
         step.run({
-          taskId: "task-1",
+          taskId: input.taskId,
           fields,
           files: task.files,
           notes: task.notes,
@@ -308,7 +364,7 @@ export const runStep = <Fields extends object>(input: {
         files: [...task.files.filter((file) => !files.some(({ name }) => name === file.name)), ...files],
       };
     }),
-    Effect.provide(servicesOf(input.organization, input.workflow.graph)),
+    Effect.provide(servicesOf({ organization: input.organization, graph: input.workflow.graph, taskId: input.taskId })),
   );
 
 /** The settings of a run that most tests leave as they are. */
@@ -325,6 +381,10 @@ export const RUN_DEFAULTS = {
    * leaves through its `giveUp`, with the note the engine writes. A failed run of any other step fails the test's run.
    */
   retried: [],
+  /** The task's id, which its steps and the fakes see. */
+  taskId: "task-1",
+  /** The keys the workflow's tasks hold; with none, the task's run is given a store of its own, where no task holds one. */
+  maybeClaims: Option.none(),
 };
 
 /** What one run of a step left: its end state and note, and the task's fields and files after it. */
@@ -350,9 +410,18 @@ export const runTask = async <Fields extends object>(input: {
   readonly otherTasks: Organization["otherTasks"];
   readonly beforeStep: (step: string) => void;
   readonly retried: ReadonlyArray<string>;
+  readonly taskId: string;
+  readonly maybeClaims: Option.Option<KeyClaims>;
 }) => {
   const { graph, runnableSteps } = input.workflow;
-  const organization: Organization = { comments: input.comments, agent: input.agent, jev: input.jev, files: new MemoryFiles(), otherTasks: input.otherTasks };
+  const organization: Organization = {
+    comments: input.comments,
+    agent: input.agent,
+    jev: input.jev,
+    files: new MemoryFiles(),
+    otherTasks: input.otherTasks,
+    claims: Option.getOrElse(input.maybeClaims, () => new KeyClaims()),
+  };
   let task: StoredTask = { fields: input.fields, files: [], notes: [] };
   const trace: Array<string> = [];
   const selections: Array<{ step: string } & SelectedModel> = [];
@@ -382,7 +451,7 @@ export const runTask = async <Fields extends object>(input: {
     if (Option.isSome(maybeModelChoice)) selections.push({ step: name, ...maybeModelChoice.value });
     trace.push(name);
     input.beforeStep(name);
-    const run = runStep({ workflow: input.workflow, organization, step: name, task, maybeModelChoice });
+    const run = runStep({ workflow: input.workflow, organization, step: name, taskId: input.taskId, task, maybeModelChoice });
     if (Option.contains(input.maybeRunTwice, name)) await Effect.runPromise(run);
     const maybeRetries = Option.filter(step.maybeRetries, () => input.retried.includes(name));
     let outcome: StepDone;

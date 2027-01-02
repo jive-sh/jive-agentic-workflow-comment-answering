@@ -2,7 +2,7 @@ import { AgentRunner, FileStore, type RunnableStep, Tasks, Workflow, WorkflowCom
 import { Context, Effect, Option, pipe, Record, Schema } from "effect";
 import * as Original from "workflow-platform-v1";
 import { commentAnswering as original } from "./generated/v04/generated/workflows";
-import { acknowledge } from "./steps/acknowledge";
+import { acknowledgeBySearch } from "./steps/acknowledge-by-search";
 import { checkWork } from "./steps/check-work";
 import { decide } from "./steps/decide";
 import { type CommentFields, commentTask } from "./task";
@@ -124,9 +124,10 @@ const withTodaysRun = (before: OriginalStep, today: TodaysStep): RunnableStep<Fi
 
 /**
  * The steps whose rules changed since 0.4.0, which run today's code: the approval rule, one acknowledgement per plan when
- * approvals overlap, and a link with a host (comment-answering#7).
+ * approvals overlap, and a link with a host (comment-answering#7). Acknowledge finds the other approvals by searching for
+ * them (`acknowledgeOnceBySearch`), since 0.4.0's grants, which this definition keeps, let it claim no key.
  */
-const TODAYS: Readonly<Record<string, TodaysStep>> = { decide, acknowledge, checkWork };
+const TODAYS: Readonly<Record<string, TodaysStep>> = { decide, acknowledge: acknowledgeBySearch, checkWork };
 
 /** The steps of 0.4.0, by name, for a worker of today. */
 export const originalSteps = Record.map(original.runnableSteps, (step, name) =>

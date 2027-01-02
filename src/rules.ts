@@ -219,6 +219,9 @@ export const workReportProblems = (report: WorkReport): ReadonlyArray<string> =>
 export const outcomeText = (outcome: { readonly kind: "done"; readonly report: WorkReport } | { readonly kind: "failed"; readonly why: string }): string =>
   outcome.kind === "done" ? `${DONE_IN} ${outcome.report.link.trim()}\n\n${outcome.report.summary.trim()}` : `${COULD_NOT} ${outcome.why}`;
 
+/** Whether an acknowledgement already says how the work ended, as Report outcome leaves it (`outcomeText`). Pure. */
+export const tellsOutcome = (text: string): boolean => text.startsWith(DONE_IN) || text.startsWith(COULD_NOT);
+
 /** The most characters of a failed run's error the acknowledgement shows. */
 export const MOST_ERROR_CHARACTERS = 300;
 
