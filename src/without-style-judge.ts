@@ -1,7 +1,14 @@
-import { sameStart, type Workflow, type WorkflowGraph } from "@jive-sh/workflow-platform";
+import { type LineStart, sameStart, type Workflow, type WorkflowGraph } from "@jive-sh/workflow-platform";
 import { Array, Option, pipe } from "effect";
 import { commentAnswering as original } from "./generated/v04/generated/workflows";
 import { originalSteps } from "./original-steps";
+
+/**
+ * Where the current diagram labels a line of 0.4.0: where it starts, except Acknowledge's failure, which 0.4.0 ends
+ * `failed` and the diagram `notAcknowledged`. Pure.
+ */
+const labelledAs = (from: LineStart): LineStart =>
+  "step" in from && from.step === "acknowledge" && from.endState === "failed" ? { step: "acknowledge", endState: "notAcknowledged" } : from;
 
 type InstalledWorkflow = Omit<Workflow.WorkflowDefinition<typeof original.task.fields>, "runnableSteps"> & { readonly runnableSteps: typeof originalSteps };
 
@@ -38,7 +45,7 @@ export const withoutStyleJudge = (diagram: WorkflowGraph): InstalledWorkflow => 
       ),
       lines: original.graph.lines.map((line) =>
         pipe(
-          Array.findFirst(diagram.lines, (other) => sameStart(other.from, line.from)),
+          Array.findFirst(diagram.lines, (other) => sameStart(other.from, labelledAs(line.from))),
           Option.flatMap((other) => Option.fromUndefinedOr(other.guard)),
           Option.match({ onNone: () => line, onSome: (guard) => ({ ...line, guard }) }),
         ),

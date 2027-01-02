@@ -22,12 +22,14 @@ import { FakeComments, MemoryFiles, ScriptedAgent } from "./testing/harness";
 import { withoutStyleJudge } from "./without-style-judge";
 
 type FindInput = Parameters<IWorkflowPlatformClient["findTasks"]>[0];
+type ClaimInput = Parameters<IWorkflowPlatformClient["claimKey"]>[0];
 
 /** An organization's server with one task to take. It records what a run reports, and what it asks about other tasks. */
 class Organization implements IWorkflowPlatformClient {
   readonly completed: Array<CompleteInput> = [];
   readonly failures: Array<string> = [];
   readonly asked: Array<FindInput> = [];
+  readonly claimed: Array<ClaimInput> = [];
   constructor(
     private readonly taken: TakenStep,
     private readonly comments: FakeComments,
@@ -54,6 +56,11 @@ class Organization implements IWorkflowPlatformClient {
     this.asked.push(input);
     return this.others.map((taskId): Tasks.FoundTask => ({ taskId, workflow: "commentAnswering", fields: {}, files: [], notes: [], at: this.othersAt }));
   }
+  /** Refuses every claim, as the server refuses one to a step of 0.4.0, whose access writes no tasks. */
+  *claimKey(input: ClaimInput): Effect.fn.Return<Tasks.KeyClaim, PlatformCallFailed> {
+    this.claimed.push(input);
+    return yield* Effect.fail(new PlatformCallFailed({ call: "claimKey", cause: `step ${this.taken.step} may not write tasks of commentAnswering` }));
+  }
   heartbeatTarget() {
     return Option.none();
   }
@@ -62,7 +69,12 @@ class Organization implements IWorkflowPlatformClient {
     return Option.some({
       get: (input: { readonly comment: string }) => comments.get(input),
       react: (input: Parameters<FakeComments["react"]>[0]) => comments.react(input),
-      reply: (input: Parameters<FakeComments["reply"]>[0]) => comments.reply(input),
+      *reply(input: Parameters<FakeComments["reply"]>[0]) {
+        return yield* Effect.mapError(
+          Effect.gen(() => comments.reply(input)),
+          (cause) => new PlatformCallFailed({ call: "commentReply", cause }),
+        );
+      },
       *edit(input: Parameters<FakeComments["edit"]>[0]) {
         yield* Effect.mapError(
           Effect.gen(() => comments.edit(input)),
@@ -223,6 +235,8 @@ describe("what a step of 0.4.0 may do", () => {
       { ...asked, where: { plan: "c2" }, at: { inFrontOf: "acknowledge" } },
       { ...asked, where: { plan: "c2", acknowledgement: "c3" } },
     ]);
+    // 0.4.0's grants let Acknowledge claim no key, so it searches instead.
+    expect(organization.claimed).toEqual([]);
   });
 
   test.each([
